@@ -9,6 +9,7 @@ export default function ReviewPanel({ run, onRun }) {
   const [llm, setLlm] = useState(null)
   const [busy, setBusy] = useState(false)
   const [startedAt, setStartedAt] = useState(null)
+  const [failure, setFailure] = useState(null)
   const [elapsed, setElapsed] = useState(0)
   const timer = useRef(null)
   const alive = useRef(true)
@@ -31,13 +32,13 @@ export default function ReviewPanel({ run, onRun }) {
         onRun(await api.getRun(run.id))
         message.success('The review is ready.')
       } else if (s.status === 'error') {
-        message.error(s.error || 'The review failed.', 10)
+        setFailure(s.error || 'The review failed.')
       }
     } catch (e) {
       if (!alive.current) return
       setBusy(false)
       setStartedAt(null)
-      message.error(e.message)
+      setFailure(e.message)
     }
   }, [run.id, onRun])
 
@@ -56,6 +57,7 @@ export default function ReviewPanel({ run, onRun }) {
 
   const start = async () => {
     setBusy(true)
+    setFailure(null)
     setStartedAt(Date.now())
     try {
       await api.llmReview(run.id)
@@ -64,7 +66,7 @@ export default function ReviewPanel({ run, onRun }) {
     } catch (e) {
       setBusy(false)
       setStartedAt(null)
-      message.error(e.message)
+      setFailure(e.message)
     }
   }
 
@@ -88,6 +90,9 @@ export default function ReviewPanel({ run, onRun }) {
         {review ? 'Run the review again' : `Review with ${llm?.label || 'the language model'}`}
       </Button>
       {busy && <Text type="secondary" style={{ marginLeft: 12 }}>The model is reading ({Math.floor(elapsed / 60)}:{String(elapsed % 60).padStart(2, '0')}). This can take several minutes; you can keep working on other tabs.</Text>}
+
+      {failure && <Alert type="error" showIcon closable onClose={() => setFailure(null)} style={{ marginTop: 16 }}
+        message="The review did not finish" description={failure} />}
 
       {review && (
         <div style={{ marginTop: 24 }}>

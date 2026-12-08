@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import re
 from datetime import date, datetime, timezone
 
@@ -8,6 +9,7 @@ from ..auth import get_current_user
 from ..models import ValidationRun, new_validation_run
 from .. import storage, checks, kg_client, export, drive_client, bucket_client, descriptor, compare, llm, llm_review
 
+log = logging.getLogger("curation_validator")
 router = APIRouter(prefix="/api/validations", tags=["validations"])
 info_router = APIRouter(prefix="/api", tags=["validations"])
 
@@ -198,9 +200,13 @@ async def _review_job(run_id: str) -> None:
         storage.save(run)
         job["status"] = "done"
     except llm.LLMError as exc:
+        log.warning("AI review of %s failed: %s", run_id, exc)
         job.update(status="error", error=str(exc))
     except Exception as exc:  # noqa: BLE001 - whatever went wrong must reach the curator, not vanish in a task
+        log.exception("AI review of %s failed unexpectedly", run_id)
         job.update(status="error", error=f"The review failed unexpectedly ({type(exc).__name__}: {exc}).")
+    else:
+        log.info("AI review of %s finished", run_id)
     finally:
         job["finished_at"] = _now()
 
