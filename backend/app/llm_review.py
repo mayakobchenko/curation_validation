@@ -107,7 +107,18 @@ async def review(descriptor_text: str, snapshot: dict, comparison: Optional[dict
         raise llm.LLMError("There is no data descriptor text to review. Fetch the data descriptor from the Collab drive first.")
     prompt = build_prompt(descriptor_text, snapshot, comparison, bucket)
     text, usage = await llm.chat(SYSTEM, prompt, transport=transport)
-    result = parse_answer(text)
+    try:
+        result = parse_answer(text)
+    except llm.LLMError as exc:
+        # say why: a reasoning model that spends its whole output budget on thinking leaves an empty answer
+        stop = usage.get("stop_reason")
+        if stop == "length":
+            raise llm.LLMError(
+                f"The model reached the output limit ({settings.LLM_MAX_TOKENS_PARAM}={settings.LLM_MAX_TOKENS}) before it finished "
+                f"its answer; {'it wrote nothing yet' if not text.strip() else 'the answer was cut off'}. "
+                "Raise llm.maxTokens (for example to 16000) in the Helm values.")
+        snippet = " ".join(text.split())[:200]
+        raise llm.LLMError(f"{exc} (the model stopped with '{stop}'; the answer began: \"{snippet}\")")
     result.update({"model": settings.LLM_MODEL, "service": settings.LLM_LABEL,
                    "created_at": datetime.now(timezone.utc).isoformat(), "usage": usage})
     return result

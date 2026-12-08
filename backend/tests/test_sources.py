@@ -143,14 +143,14 @@ def test_bucket_identifiers_against_kg_subjects():
 
 # ------------------------------------------------------------------------------------------- language model ---
 
-def llm_transport(answer, status=200, seen=None):
+def llm_transport(answer, status=200, seen=None, finish="stop"):
     def handler(request: httpx.Request) -> httpx.Response:
         if seen is not None:
             seen.append(json.loads(request.content))
             seen.append(dict(request.headers))
         if status != 200:
             return httpx.Response(status, text="no")
-        return httpx.Response(200, json={"choices": [{"message": {"content": answer}, "finish_reason": "stop"}],
+        return httpx.Response(200, json={"choices": [{"message": {"content": answer}, "finish_reason": finish}],
                                          "usage": {"prompt_tokens": 10, "completion_tokens": 5}})
     return httpx.MockTransport(handler)
 
@@ -197,3 +197,12 @@ def test_review_refuses_without_descriptor_or_service(monkeypatch):
 def test_long_descriptor_is_cut_to_the_prompt_budget():
     prompt = llm_review.build_prompt("word " * 100000, snapshot(), None, None, limit=30000)
     assert len(prompt) < 40000 and "cut here" in prompt
+
+
+def test_review_explains_an_empty_answer_at_the_output_limit(monkeypatch):
+    import pytest
+    configure(monkeypatch)
+    with pytest.raises(llm.LLMError, match="output limit.*wrote nothing yet.*maxTokens"):
+        asyncio.run(llm_review.review("text", snapshot(), None, None, transport=llm_transport("", finish="length")))
+    with pytest.raises(llm.LLMError, match="stopped with 'stop'.*Sorry, I cannot"):
+        asyncio.run(llm_review.review("text", snapshot(), None, None, transport=llm_transport("Sorry, I cannot do that.")))
