@@ -20,5 +20,5 @@ externalSecret:
   enabled: true
   secretStoreRef:
     kind: SecretStore
-    name: curation-validation-dev
+    name: curation-automation-curation-validation-dev
   remoteKey: curation-validation-dev/curation-validator               
