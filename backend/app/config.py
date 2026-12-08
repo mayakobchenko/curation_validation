@@ -66,7 +66,7 @@ class Settings:
     LLM_MAX_TOKENS: int = int(os.getenv("LLM_MAX_TOKENS", "4000"))
     # "max_tokens", or "max_completion_tokens" for Azure GPT-5 style models
     LLM_MAX_TOKENS_PARAM: str = os.getenv("LLM_MAX_TOKENS_PARAM", "max_tokens")
-    LLM_TIMEOUT: int = int(os.getenv("LLM_TIMEOUT", "180"))
+    LLM_TIMEOUT: int = int(os.getenv("LLM_TIMEOUT", "900"))
     LLM_MAX_PROMPT_CHARS: int = int(os.getenv("LLM_MAX_PROMPT_CHARS", "120000"))
     # JSON object of extra request headers, e.g. {"api-key": "..."} for services that do not use a bearer token
     LLM_EXTRA_HEADERS: str = os.getenv("LLM_EXTRA_HEADERS", "")

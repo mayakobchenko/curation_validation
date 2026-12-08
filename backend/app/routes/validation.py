@@ -171,22 +171,63 @@ async def refresh_sources(run_id: str, user=Depends(get_current_user)):
     return run.model_dump()
 
 
+# The model can take minutes, longer than a browser request or the proxy in front of the app will wait. So the review
+# runs in the background: the POST starts it and answers at once, the page asks for its status until it is done.
+# One process serves the app, so the job table lives in memory (a restart loses a running job; the page shows "idle").
+_JOBS: dict[str, dict] = {}
+_TASKS: set = set()
+
+
+def _job_view(run_id: str) -> dict:
+    job = _JOBS.get(run_id)
+    if not job:
+        return {"status": "idle"}
+    return {k: job.get(k) for k in ("status", "error", "started_at", "finished_at")}
+
+
+async def _review_job(run_id: str) -> None:
+    job = _JOBS[run_id]
+    try:
+        run = storage.load(run_id)
+        result = await llm_review.review((run.descriptor or {}).get("text", ""), run.kg_snapshot or {},
+                                         run.comparison and run.comparison.get("draft"), run.bucket)
+        result["requested_by"] = job.get("requested_by", "")
+        run = storage.load(run_id)          # the curator may have answered items meanwhile: write on the newest copy
+        run.llm_review = result
+        checks.apply_source_checks(run)
+        storage.save(run)
+        job["status"] = "done"
+    except llm.LLMError as exc:
+        job.update(status="error", error=str(exc))
+    except Exception as exc:  # noqa: BLE001 - whatever went wrong must reach the curator, not vanish in a task
+        job.update(status="error", error=f"The review failed unexpectedly ({type(exc).__name__}: {exc}).")
+    finally:
+        job["finished_at"] = _now()
+
+
 @router.post("/{run_id}/llm-review")
 async def run_llm_review(run_id: str, user=Depends(get_current_user)):
-    """Asks the language model to read the data descriptor and check it against the KG metadata and the bucket. The
-    result is a set of suggestions; the curator's answers are not changed."""
+    """Starts the language model's reading of the data descriptor against the KG metadata and the bucket and answers
+    at once; follow it with GET .../llm-review. The result is a set of suggestions; the curator's answers are not
+    changed."""
     run = storage.load(run_id)
     if not llm.available():
         raise HTTPException(status_code=503, detail="No language model is configured for this deployment.")
-    try:
-        run.llm_review = await llm_review.review((run.descriptor or {}).get("text", ""), run.kg_snapshot or {},
-                                                 run.comparison and run.comparison.get("draft"), run.bucket)
-    except llm.LLMError as exc:
-        raise HTTPException(status_code=422, detail=str(exc))
-    run.llm_review["requested_by"] = user.get("email") or user.get("name") or ""
-    checks.apply_source_checks(run)
-    storage.save(run)
-    return run.model_dump()
+    if not (run.descriptor or {}).get("text", "").strip():
+        raise HTTPException(status_code=422, detail="There is no data descriptor text to review. Fetch the data descriptor from the Collab drive first.")
+    if _JOBS.get(run_id, {}).get("status") != "running":
+        _JOBS[run_id] = {"status": "running", "error": None, "started_at": _now(), "finished_at": None,
+                         "requested_by": user.get("email") or user.get("name") or ""}
+        task = asyncio.create_task(_review_job(run_id))
+        _TASKS.add(task)
+        task.add_done_callback(_TASKS.discard)
+    return _job_view(run_id)
+
+
+@router.get("/{run_id}/llm-review")
+async def llm_review_status(run_id: str, user=Depends(get_current_user)):
+    storage.load(run_id)
+    return _job_view(run_id)
 
 
 @router.post("/{run_id}/submit")

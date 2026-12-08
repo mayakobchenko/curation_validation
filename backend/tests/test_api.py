@@ -1,3 +1,4 @@
+import time
 import json
 
 from fastapi.testclient import TestClient
@@ -7,7 +8,7 @@ from app.config import settings
 from app.main import app
 from tests.fakes import DSV, kg_transport
 from tests.test_sources import ANSWER, drive_transport, bucket_transport, llm_transport, make_docx
-from app import llm_review
+from app import llm, llm_review
 
 import asyncio
 
@@ -112,9 +113,40 @@ def test_llm_review_flow(monkeypatch):
 
     monkeypatch.setattr(llm_review, "review", review)
     assert c.get("/api/llm").json()["available"] is True
-    done = c.post(f"/api/validations/{run['id']}/llm-review").json()
+    started = c.post(f"/api/validations/{run['id']}/llm-review")
+    assert started.status_code == 200 and started.json()["status"] in ("running", "done")
+    for _ in range(100):        # the review runs in the background; the page polls like this
+        status = c.get(f"/api/validations/{run['id']}/llm-review").json()
+        if status["status"] != "running":
+            break
+        time.sleep(0.05)
+    assert status["status"] == "done", status
+    done = c.get(f"/api/validations/{run['id']}").json()
     assert done["llm_review"]["findings"][0]["area"] == "Subjects"
     t3 = {i["label"]: i for i in done["data_descriptor_checks"]["items"]}
     m = t3["Data Descriptor matches the dataset content"]
     assert m["auto_result"] == "NO" and m["auto_note"].startswith("AI suggestion") and m["answer"] == "PENDING"   # a suggestion only
     assert "secret" not in json.dumps(done)
+
+
+def test_llm_review_failure_is_reported(monkeypatch):
+    patch_sources(monkeypatch)
+    c = login()
+    run = c.post("/api/validations", json={"dataset_version_uuid": DSV}).json()
+    monkeypatch.setattr(settings, "LLM_BASE_URL", "https://llm.example/v1")
+    monkeypatch.setattr(settings, "LLM_API_KEY", "k")
+    monkeypatch.setattr(settings, "LLM_MODEL", "m")
+    assert c.get(f"/api/validations/{run['id']}/llm-review").json() == {"status": "idle"}
+
+    async def broken(text, snap, cmp, bucket, transport=None):
+        raise llm.LLMError("The language model service answered 500: boom")
+
+    monkeypatch.setattr(llm_review, "review", broken)
+    c.post(f"/api/validations/{run['id']}/llm-review")
+    for _ in range(100):
+        status = c.get(f"/api/validations/{run['id']}/llm-review").json()
+        if status["status"] != "running":
+            break
+        time.sleep(0.05)
+    assert status["status"] == "error" and "boom" in status["error"]
+    assert c.get(f"/api/validations/{run['id']}").json()["llm_review"] is None

@@ -27,6 +27,7 @@ export const api = {
   updateRun: (id, payload) => request(`/api/validations/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
   refreshSources: (id) => request(`/api/validations/${id}/refresh-sources`, { method: 'POST' }),
   llmReview: (id) => request(`/api/validations/${id}/llm-review`, { method: 'POST' }),
+  llmReviewStatus: (id) => request(`/api/validations/${id}/llm-review`),
   llmInfo: () => request('/api/llm'),
   submitRun: (id) => request(`/api/validations/${id}/submit`, { method: 'POST' }),
 

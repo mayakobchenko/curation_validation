@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Alert, Button, Table, Tag, Typography, message } from 'antd'
 import { api } from '../api.js'
 
@@ -8,17 +8,63 @@ const VERDICT = { ok: ['green', 'consistent'], issue: ['red', 'issue'], unclear:
 export default function ReviewPanel({ run, onRun }) {
   const [llm, setLlm] = useState(null)
   const [busy, setBusy] = useState(false)
+  const [startedAt, setStartedAt] = useState(null)
+  const [elapsed, setElapsed] = useState(0)
+  const timer = useRef(null)
+  const alive = useRef(true)
   useEffect(() => { api.llmInfo().then(setLlm).catch(() => setLlm({ available: false })) }, [])
+
+  // The model can take minutes, so the review runs on the server and the page asks how it is going every few seconds.
+  const poll = useCallback(async () => {
+    try {
+      const s = await api.llmReviewStatus(run.id)
+      if (!alive.current) return
+      if (s.status === 'running') {
+        setBusy(true)
+        setStartedAt((prev) => prev || (s.started_at ? Date.parse(s.started_at) : Date.now()))
+        timer.current = setTimeout(poll, 3000)
+        return
+      }
+      setBusy(false)
+      setStartedAt(null)
+      if (s.status === 'done') {
+        onRun(await api.getRun(run.id))
+        message.success('The review is ready.')
+      } else if (s.status === 'error') {
+        message.error(s.error || 'The review failed.', 10)
+      }
+    } catch (e) {
+      if (!alive.current) return
+      setBusy(false)
+      setStartedAt(null)
+      message.error(e.message)
+    }
+  }, [run.id, onRun])
+
+  // a review that was started before the page was opened or reloaded is picked up again
+  useEffect(() => {
+    alive.current = true
+    poll()
+    return () => { alive.current = false; clearTimeout(timer.current) }
+  }, [poll])
+
+  useEffect(() => {
+    if (!startedAt) { setElapsed(0); return undefined }
+    const t = setInterval(() => setElapsed(Math.round((Date.now() - startedAt) / 1000)), 1000)
+    return () => clearInterval(t)
+  }, [startedAt])
 
   const start = async () => {
     setBusy(true)
+    setStartedAt(Date.now())
     try {
-      onRun(await api.llmReview(run.id))
-      message.success('The review is ready.')
+      await api.llmReview(run.id)
+      clearTimeout(timer.current)
+      timer.current = setTimeout(poll, 2000)
     } catch (e) {
-      message.error(e.message)
-    } finally {
       setBusy(false)
+      setStartedAt(null)
+      message.error(e.message)
     }
   }
 
@@ -41,7 +87,7 @@ export default function ReviewPanel({ run, onRun }) {
       <Button type="primary" loading={busy} disabled={!llm?.available || !hasText} onClick={start}>
         {review ? 'Run the review again' : `Review with ${llm?.label || 'the language model'}`}
       </Button>
-      {busy && <Text type="secondary" style={{ marginLeft: 12 }}>This can take a minute or two…</Text>}
+      {busy && <Text type="secondary" style={{ marginLeft: 12 }}>The model is reading ({Math.floor(elapsed / 60)}:{String(elapsed % 60).padStart(2, '0')}). This can take several minutes; you can keep working on other tabs.</Text>}
 
       {review && (
         <div style={{ marginTop: 24 }}>
