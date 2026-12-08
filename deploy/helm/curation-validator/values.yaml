@@ -52,12 +52,12 @@ secrets:
 # Language model for the AI review of the data descriptor (any OpenAI chat-completions service, e.g. GPT UiO).
 # The API key is a secret: Vault key LLM_API_KEY, read like the other secrets when llm.enabled is true.
 llm:
-  enabled: false
-  baseUrl: ""
-  model: ""
-  label: "Language model"
-  maxTokensParam: max_tokens        # or max_completion_tokens (Azure GPT-5 style models)
-  maxTokens: 4000
+  enabled: true
+  baseUrl: https://gpt.uio.no/api/v1
+  model: Qwen/Qwen3.8-27B-FP8
+  label: "GPT UiO (Qwen3.8-27B)"
+  maxTokensParam: max_tokens
+  maxTokens: 8000
 
 externalSecret:
   enabled: false
