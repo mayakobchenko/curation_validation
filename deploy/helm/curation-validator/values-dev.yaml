@@ -1,6 +1,6 @@
 image:
   repository: docker-registry.ebrains.eu/ebrains-data-curation/curation-validator-dev/image-curation-validator-dev
-  tag: 4dc6ab5c752feaacd85eff5e56f224cababea881
+  tag: 9f407e1d0df06337b7364061521423243f9238ff
 
 config:
   oidcClientId: ""
