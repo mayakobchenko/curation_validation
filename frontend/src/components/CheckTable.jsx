@@ -2,8 +2,8 @@ import { Table, Radio, Input, Tag, Typography } from 'antd'
 import { CheckCircleTwoTone, CloseCircleTwoTone, MinusCircleTwoTone } from '@ant-design/icons'
 
 const autoIcon = (result) => {
-  if (result === 'YES') return <CheckCircleTwoTone twoToneColor="#52c41a" />
-  if (result === 'NO') return <CloseCircleTwoTone twoToneColor="#ff4d4f" />
+  if (result === 'YES') return <CheckCircleTwoTone twoToneColor="#00c959" />
+  if (result === 'NO') return <CloseCircleTwoTone twoToneColor="#ff4d68" />
   if (result === 'NA') return <MinusCircleTwoTone twoToneColor="#bfbfbf" />
   return null
 }
@@ -36,14 +36,15 @@ export default function CheckTable({ items, onChange }) {
       width: 260,
       render: (_, row, index) => (
         <Radio.Group
+          className="ans"
           size="small"
           value={row.answer}
           onChange={(e) => update(index, { answer: e.target.value })}
         >
-          <Radio.Button value="YES">Yes</Radio.Button>
-          <Radio.Button value="NO">No</Radio.Button>
-          <Radio.Button value="NA">N/A</Radio.Button>
-          <Radio.Button value="PENDING">Pending</Radio.Button>
+          <Radio.Button className="ans-yes" value="YES">Yes</Radio.Button>
+          <Radio.Button className="ans-no" value="NO">No</Radio.Button>
+          <Radio.Button className="ans-na" value="NA">N/A</Radio.Button>
+          <Radio.Button className="ans-pending" value="PENDING">Pending</Radio.Button>
         </Radio.Group>
       ),
     },

@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback } from 'react'
 import { useParams } from 'react-router-dom'
-import { Typography, Tabs, Button, Space, message, Spin, Input, Form } from 'antd'
+import { Tabs, Button, message, Spin, Input, Form } from 'antd'
 import { api } from '../api.js'
 import CheckTable from '../components/CheckTable.jsx'
 import SourcesPanel from '../components/SourcesPanel.jsx'
@@ -10,7 +10,18 @@ import ReviewPanel from '../components/ReviewPanel.jsx'
 // what the secondary curator edits; the rest of a run (fetched data, suggestions) belongs to the server
 const EDITABLE = ['dataset_info', 'secondary_curator_info', 'data_descriptor_checks', 'structure_checks', 'kge_metadata_checks', 'file_repository_checks']
 
-const { Title, Paragraph } = Typography
+// every checklist item of a run, to show how far the secondary curator has come
+const allItems = (run) => [
+  ...run.data_descriptor_checks.items, ...run.structure_checks.items,
+  ...Object.values(run.kge_metadata_checks).flat(), ...run.file_repository_checks.items,
+]
+const count = (items, answer) => items.filter((i) => i.answer === answer).length
+
+// a tab title with the number of items still to answer
+const tabLabel = (text, items) => {
+  const open = items.filter((i) => !i.answer || i.answer === 'PENDING').length
+  return <span>{text}<span className={`tab-count${open ? '' : ' done'}`}>{open || '✓'}</span></span>
+}
 
 export default function ValidationForm() {
   const { id } = useParams()
@@ -79,7 +90,7 @@ export default function ValidationForm() {
     },
     {
       key: 'dataDescriptor',
-      label: '3. Data Descriptor',
+      label: tabLabel('3. Data Descriptor', run.data_descriptor_checks.items),
       children: (
         <CheckTable
           items={run.data_descriptor_checks.items}
@@ -89,7 +100,7 @@ export default function ValidationForm() {
     },
     {
       key: 'structure',
-      label: '4. Structure & file storage',
+      label: tabLabel('4. Structure & file storage', run.structure_checks.items),
       children: (
         <CheckTable
           items={run.structure_checks.items}
@@ -99,7 +110,7 @@ export default function ValidationForm() {
     },
     {
       key: 'dsDsv',
-      label: '5a. Dataset / DSV',
+      label: tabLabel('5a. Dataset / DSV', run.kge_metadata_checks.dataset_and_version),
       children: (
         <CheckTable
           items={run.kge_metadata_checks.dataset_and_version}
@@ -111,7 +122,7 @@ export default function ValidationForm() {
     },
     {
       key: 'subjects',
-      label: '5b. Subjects',
+      label: tabLabel('5b. Subjects', run.kge_metadata_checks.subjects),
       children: (
         <CheckTable
           items={run.kge_metadata_checks.subjects}
@@ -121,7 +132,7 @@ export default function ValidationForm() {
     },
     {
       key: 'tissue',
-      label: '5c. Tissue samples',
+      label: tabLabel('5c. Tissue samples', run.kge_metadata_checks.tissue_samples),
       children: (
         <CheckTable
           items={run.kge_metadata_checks.tissue_samples}
@@ -133,7 +144,7 @@ export default function ValidationForm() {
     },
     {
       key: 'project',
-      label: '5d. Project',
+      label: tabLabel('5d. Project', run.kge_metadata_checks.project),
       children: (
         <CheckTable
           items={run.kge_metadata_checks.project}
@@ -143,7 +154,7 @@ export default function ValidationForm() {
     },
     {
       key: 'fileRepo',
-      label: '6. File repository',
+      label: tabLabel('6. File repository', run.file_repository_checks.items),
       children: (
         <CheckTable
           items={run.file_repository_checks.items}
@@ -153,54 +164,77 @@ export default function ValidationForm() {
     },
   ]
 
+  const items_all = allItems(run)
+  const total = items_all.length
+  const n = { YES: count(items_all, 'YES'), NO: count(items_all, 'NO'), NA: count(items_all, 'NA') }
+  n.PENDING = total - n.YES - n.NO - n.NA
+  const answered = total - n.PENDING
+  const pct = (x) => `${total ? (x / total) * 100 : 0}%`
+  const di = run.dataset_info
+  const set = (key, value) => save({ dataset_info: { ...di, [key]: value } })
+
   return (
     <>
-      <Title level={3}>{run.dataset_info.dataset_title || 'Untitled dataset'}</Title>
-      <Paragraph type="secondary">
-        DSV {run.dataset_info.dataset_version_uuid}
-        {run.dataset_info.version_identifier && ` (${run.dataset_info.version_identifier})`}
-        {run.dataset_info.dataset_uuid && ` — dataset ${run.dataset_info.dataset_uuid}`} — status: {run.status}
-        {saving && ' — saving…'}
-      </Paragraph>
+      <div className="card">
+        <div className="run-head">
+          <div>
+            <div className="eyebrow">Dataset version{saving ? ' · saving…' : ''}</div>
+            <h1 className="page-title" style={{ marginTop: 6 }}>{di.dataset_title || 'Untitled dataset'}</h1>
+            <div className="meta">
+              <span className={`chip ${run.status === 'submitted' ? 'ok' : 'warn'}`}>{run.status === 'submitted' ? 'Submitted' : 'In progress'}</span>
+              {di.version_identifier && <span className="chip info">{di.version_identifier}</span>}
+              <span className="chip mono" title="Dataset version UUID">{di.dataset_version_uuid}</span>
+              {di.gitlab_issue_url && <span className="chip"><a href={di.gitlab_issue_url} target="_blank" rel="noreferrer">GitLab issue</a></span>}
+            </div>
+          </div>
+          <div className="progress-box">
+            <div className="eyebrow">Checklist</div>
+            <div className="big" style={{ marginTop: 6 }}>{answered}<small> of {total} answered</small></div>
+            <div className="stack-bar">
+              <span className="c-yes" style={{ width: pct(n.YES) }} />
+              <span className="c-no" style={{ width: pct(n.NO) }} />
+              <span className="c-na" style={{ width: pct(n.NA) }} />
+            </div>
+            <div className="legend">
+              <span><i className="c-yes" />Yes {n.YES}</span><span><i className="c-no" />No {n.NO}</span>
+              <span><i className="c-na" />N/A {n.NA}</span><span><i className="c-pending" />Pending {n.PENDING}</span>
+            </div>
+          </div>
+        </div>
+      </div>
 
-      <Form layout="vertical" style={{ maxWidth: 720, marginBottom: 16 }}>
-        <Form.Item label="Primary curator">
-          <Input value={run.dataset_info.primary_curator_name}
-            onChange={(e) => save({ dataset_info: { ...run.dataset_info, primary_curator_name: e.target.value } })} />
-        </Form.Item>
-        <Form.Item label="GitLab issue URL">
-          <Input value={run.dataset_info.gitlab_issue_url}
-            onChange={(e) => save({ dataset_info: { ...run.dataset_info, gitlab_issue_url: e.target.value } })} />
-        </Form.Item>
-        <Form.Item label="Secondary curator">
-          <Input
-            value={run.secondary_curator_info.secondary_curator_name}
-            onChange={(e) =>
-              save({
-                secondary_curator_info: {
-                  ...run.secondary_curator_info,
-                  secondary_curator_name: e.target.value,
-                },
-              })
-            }
-          />
-        </Form.Item>
-        <Form.Item label="Date of the validation (YYYY-MM-DD)">
-          <Input value={run.secondary_curator_info.validation_date}
-            onChange={(e) => save({ secondary_curator_info: { ...run.secondary_curator_info, validation_date: e.target.value } })} />
-        </Form.Item>
-      </Form>
+      <div className="card">
+        <div className="eyebrow" style={{ marginBottom: 12 }}>The validation</div>
+        <Form layout="vertical" className="fields">
+          <Form.Item label="Primary curator">
+            <Input value={di.primary_curator_name} onChange={(e) => set('primary_curator_name', e.target.value)} />
+          </Form.Item>
+          <Form.Item label="GitLab issue URL">
+            <Input value={di.gitlab_issue_url} onChange={(e) => set('gitlab_issue_url', e.target.value)} />
+          </Form.Item>
+          <Form.Item label="Secondary curator">
+            <Input
+              value={run.secondary_curator_info.secondary_curator_name}
+              onChange={(e) => save({ secondary_curator_info: { ...run.secondary_curator_info, secondary_curator_name: e.target.value } })}
+            />
+          </Form.Item>
+          <Form.Item label="Date of the validation (YYYY-MM-DD)">
+            <Input value={run.secondary_curator_info.validation_date}
+              onChange={(e) => save({ secondary_curator_info: { ...run.secondary_curator_info, validation_date: e.target.value } })} />
+          </Form.Item>
+        </Form>
+        <div className="actions" style={{ marginTop: 4 }}>
+          <Button type="primary" onClick={submit} disabled={run.status === 'submitted'}>Submit validation</Button>
+          <Button onClick={refresh} loading={refreshing}>Fetch again (KG, Collab drive, bucket) &amp; re-run checks</Button>
+          <span style={{ flex: 1 }} />
+          <Button href={api.exportDocxUrl(id)} target="_blank">Export .docx</Button>
+          <Button href={api.exportPdfUrl(id)} target="_blank">Export .pdf</Button>
+        </div>
+      </div>
 
-      <Space style={{ marginBottom: 16 }}>
-        <Button onClick={refresh} loading={refreshing}>Fetch again (KG, Collab drive, bucket) &amp; re-run checks</Button>
-        <Button type="primary" onClick={submit} disabled={run.status === 'submitted'}>
-          Submit validation
-        </Button>
-        <Button href={api.exportDocxUrl(id)} target="_blank">Export .docx</Button>
-        <Button href={api.exportPdfUrl(id)} target="_blank">Export .pdf</Button>
-      </Space>
-
-      <Tabs items={items} />
+      <div className="card tabs-card">
+        <Tabs items={items} />
+      </div>
     </>
   )
 }

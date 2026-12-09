@@ -1,10 +1,9 @@
 import { useEffect, useState } from 'react'
-import { Layout, Button, Typography, Space } from 'antd'
-import { Link } from 'react-router-dom'
+import { Button } from 'antd'
+import { Link, NavLink } from 'react-router-dom'
 import { api } from '../api.js'
 
-const { Header } = Layout
-const { Text } = Typography
+const initials = (name = '') => name.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0].toUpperCase()).join('') || '?'
 
 export default function TopBar() {
   const [user, setUser] = useState(null)
@@ -14,19 +13,28 @@ export default function TopBar() {
   }, [])
 
   return (
-    <Header style={{ background: '#fff', borderBottom: '1px solid #e8e8e8', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-      <Link to="/" style={{ fontWeight: 600, fontSize: 18, color: '#222', display: 'flex', alignItems: 'center', gap: 12 }}>
-        <img src="/ebrains-logo.png" alt="EBRAINS" style={{ height: 32 }} />
-        EBRAINS Curation Validator
-      </Link>
-      <Space>
-        {user && <Text>{user.name}</Text>}
-        {user ? (
-          <Button onClick={() => api.logout().then(() => window.location.reload())}>Log out</Button>
-        ) : (
-          <Button type="primary" href="/auth/login">Log in</Button>
-        )}
-      </Space>
-    </Header>
+    <header className="topbar">
+      <div className="topbar-inner">
+        <Link to="/" className="brand">
+          <picture>
+            <source srcSet="/ebrains-logo-dark.svg" media="(prefers-color-scheme: dark)" />
+            <img src="/ebrains-logo.svg" alt="EBRAINS" />
+          </picture>
+          <span className="brand-name">Curation Validator</span>
+        </Link>
+        <nav className="topnav">
+          <NavLink to="/" end>Validation runs</NavLink>
+          <NavLink to="/new">New validation</NavLink>
+        </nav>
+        <div className="userchip">
+          {user && <><span className="avatar">{initials(user.name)}</span><span>{user.name}</span></>}
+          {user ? (
+            <Button onClick={() => api.logout().then(() => window.location.reload())}>Log out</Button>
+          ) : (
+            <Button type="primary" href="/auth/login">Log in</Button>
+          )}
+        </div>
+      </div>
+    </header>
   )
 }

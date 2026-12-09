@@ -1,9 +1,9 @@
 import { useState } from 'react'
-import { Form, Input, Button, Typography, message, Alert } from 'antd'
+import { Form, Input, Button, message, Alert } from 'antd'
+import { ApartmentOutlined, CloudOutlined, FileTextOutlined, FolderOpenOutlined, RobotOutlined } from '@ant-design/icons'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../api.js'
 
-const { Title, Paragraph } = Typography
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 export default function NewValidation() {
@@ -29,36 +29,55 @@ export default function NewValidation() {
 
   return (
     <>
-      <Title level={3}>Start a new curation validation</Title>
-      <Paragraph type="secondary">
-        Enter the dataset version and the GitLab issue of the curation. Everything else is fetched for you: the title,
-        dataset and version, persons and ORCIDs, subjects, subject groups, tissue samples and collections and all other
-        metadata of the collab space in the Knowledge Graph; the data descriptor and the metadata draft from the Collab
-        drive; and the file names of the bucket.
-      </Paragraph>
-      <Form form={form} layout="vertical" onFinish={onFinish} style={{ maxWidth: 560 }}>
-        <Form.Item
-          label="Dataset version UUID"
-          name="dataset_version_uuid"
-          rules={[
-            { required: true, message: 'Required' },
-            { pattern: UUID, message: 'Not a UUID, e.g. 724d4af0-fe28-4032-8837-120b0d64a81c' },
-          ]}
-        >
-          <Input placeholder="724d4af0-fe28-4032-8837-120b0d64a81c" />
-        </Form.Item>
-        <Form.Item label="GitLab issue URL" name="gitlab_issue_url">
-          <Input placeholder="https://gitlab.ebrains.eu/…/-/issues/1913" />
-        </Form.Item>
-        <Button type="primary" htmlType="submit" loading={loading}>
-          Fetch data &amp; start validation
-        </Button>
-        {loading && (
-          <Alert style={{ marginTop: 16 }} type="info" showIcon
-            message="Fetching from the Knowledge Graph, the Collab drive and the bucket"
-            description="This can take up to a minute for a dataset with many subjects." />
-        )}
-      </Form>
+      <div className="page-head">
+        <div>
+          <div className="eyebrow">Curation</div>
+          <h1 className="page-title">Start a new validation</h1>
+          <p>Enter the dataset version and the GitLab issue of the curation. Everything else is fetched for you.</p>
+        </div>
+      </div>
+      <div className="two-col">
+        <div className="card">
+          <Form form={form} layout="vertical" onFinish={onFinish}>
+            <Form.Item
+              label="Dataset version UUID"
+              name="dataset_version_uuid"
+              rules={[
+                { required: true, message: 'Required' },
+                { pattern: UUID, message: 'Not a UUID, e.g. 724d4af0-fe28-4032-8837-120b0d64a81c' },
+              ]}
+            >
+              <Input size="large" placeholder="724d4af0-fe28-4032-8837-120b0d64a81c" />
+            </Form.Item>
+            <Form.Item label="GitLab issue URL" name="gitlab_issue_url">
+              <Input size="large" placeholder="https://gitlab.ebrains.eu/…/-/issues/1913" />
+            </Form.Item>
+            <Button type="primary" size="large" htmlType="submit" loading={loading}>
+              Fetch data &amp; start validation
+            </Button>
+            {loading && (
+              <Alert style={{ marginTop: 16 }} type="info" showIcon
+                message="Fetching from the Knowledge Graph, the Collab drive and the bucket"
+                description="This can take up to a minute for a dataset with many subjects." />
+            )}
+          </Form>
+        </div>
+        <div className="card">
+          <div className="eyebrow" style={{ marginBottom: 14 }}>What is fetched for you</div>
+          <div className="how">
+            <div className="how-item"><span className="ico"><ApartmentOutlined /></span>
+              <div><b>Knowledge Graph</b><span>Title, dataset and version, persons and ORCIDs, subjects, subject groups, tissue samples and collections.</span></div></div>
+            <div className="how-item"><span className="ico"><CloudOutlined /></span>
+              <div><b>Collab drive</b><span>The data descriptor and the metadata draft of the dataset's Collab.</span></div></div>
+            <div className="how-item"><span className="ico"><FolderOpenOutlined /></span>
+              <div><b>Bucket</b><span>The file names of the data, never the file contents.</span></div></div>
+            <div className="how-item"><span className="ico"><FileTextOutlined /></span>
+              <div><b>Checks</b><span>Automatic suggestions for the checklist, which you confirm or correct.</span></div></div>
+            <div className="how-item"><span className="ico"><RobotOutlined /></span>
+              <div><b>AI review (optional)</b><span>A language model reads the data descriptor against the metadata and the bucket.</span></div></div>
+          </div>
+        </div>
+      </div>
     </>
   )
 }

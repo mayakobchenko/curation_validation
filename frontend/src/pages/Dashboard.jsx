@@ -1,43 +1,52 @@
 import { useEffect, useState } from 'react'
-import { Table, Button, Tag, Typography, Space } from 'antd'
-import { Link } from 'react-router-dom'
+import { Table, Button, Empty } from 'antd'
+import { Link, useNavigate } from 'react-router-dom'
 import { api } from '../api.js'
 
-const { Title } = Typography
+const when = (iso) => (iso ? new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '')
 
 export default function Dashboard() {
   const [runs, setRuns] = useState([])
   const [loading, setLoading] = useState(true)
+  const navigate = useNavigate()
 
   useEffect(() => {
     api.listRuns().then(setRuns).catch(() => {}).finally(() => setLoading(false))
   }, [])
 
   const columns = [
-    { title: 'Dataset', dataIndex: ['dataset_info', 'dataset_title'], key: 'title' },
-    { title: 'DSV UUID', dataIndex: ['dataset_info', 'dataset_version_uuid'], key: 'dsv' },
-    { title: 'Primary curator', dataIndex: ['dataset_info', 'primary_curator_name'], key: 'primary' },
-    { title: 'Created', dataIndex: 'created_at', key: 'created_at' },
     {
-      title: 'Status',
-      dataIndex: 'status',
-      key: 'status',
-      render: (s) => <Tag color={s === 'submitted' ? 'green' : 'gold'}>{s}</Tag>,
+      title: 'Dataset', key: 'title',
+      render: (_, r) => (
+        <div>
+          <Link to={`/validations/${r.id}`} style={{ fontWeight: 600 }}>{r.dataset_info.dataset_title || 'Untitled dataset'}</Link>
+          <div className="mono muted">{r.dataset_info.dataset_version_uuid}</div>
+        </div>
+      ),
     },
+    { title: 'Primary curator', dataIndex: ['dataset_info', 'primary_curator_name'], key: 'primary', render: (v) => v || <span className="muted">—</span> },
+    { title: 'Started', dataIndex: 'created_at', key: 'created_at', render: when, width: 190 },
     {
-      title: '',
-      key: 'open',
-      render: (_, run) => <Link to={`/validations/${run.id}`}>Open</Link>,
+      title: 'Status', dataIndex: 'status', key: 'status', width: 130,
+      render: (s) => <span className={`chip ${s === 'submitted' ? 'ok' : 'warn'}`}>{s === 'submitted' ? 'Submitted' : 'In progress'}</span>,
     },
   ]
 
   return (
     <>
-      <Space style={{ width: '100%', justifyContent: 'space-between', marginBottom: 16 }}>
-        <Title level={3} style={{ margin: 0 }}>Validation runs</Title>
-        <Link to="/new"><Button type="primary">Start new validation</Button></Link>
-      </Space>
-      <Table rowKey="id" loading={loading} columns={columns} dataSource={runs} />
+      <div className="page-head">
+        <div>
+          <div className="eyebrow">Curation</div>
+          <h1 className="page-title">Validation runs</h1>
+          <p>Check another curator's work on a dataset version: the Knowledge Graph, the data descriptor and the bucket side by side.</p>
+        </div>
+        <Link to="/new"><Button type="primary" size="large">Start new validation</Button></Link>
+      </div>
+      <div className="card flush">
+        <Table rowKey="id" loading={loading} columns={columns} dataSource={runs} pagination={{ pageSize: 10, hideOnSinglePage: true }}
+          onRow={(r) => ({ onClick: () => navigate(`/validations/${r.id}`), style: { cursor: 'pointer' } })}
+          locale={{ emptyText: <Empty description="No validation yet. Start one with the dataset version UUID." /> }} />
+      </div>
     </>
   )
 }
