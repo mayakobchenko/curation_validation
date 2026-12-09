@@ -275,6 +275,17 @@ async def submit_run(run_id: str, user=Depends(get_current_user)):
     return run.model_dump()
 
 
+@router.delete("/{run_id}")
+async def delete_run(run_id: str, user=Depends(get_current_user)):
+    """Deletes a validation for good (the page asks the curator to download a copy first)."""
+    try:
+        storage.delete(run_id)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Validation run not found")
+    _JOBS.pop(run_id, None)
+    return {"ok": True}
+
+
 @router.post("/{run_id}/reopen")
 async def reopen_run(run_id: str, user=Depends(get_current_user)):
     run = storage.load(run_id)

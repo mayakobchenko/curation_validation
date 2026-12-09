@@ -1,11 +1,12 @@
 import { useEffect, useState, useCallback } from 'react'
-import { useParams } from 'react-router-dom'
+import { useParams, useNavigate } from 'react-router-dom'
 import { Tabs, Button, message, Spin, Input, Form } from 'antd'
 import { api } from '../api.js'
 import CheckTable from '../components/CheckTable.jsx'
 import SourcesPanel from '../components/SourcesPanel.jsx'
 import ComparisonPanel from '../components/ComparisonPanel.jsx'
 import ReviewPanel from '../components/ReviewPanel.jsx'
+import DeleteRun from '../components/DeleteRun.jsx'
 
 // what the secondary curator edits; the rest of a run (fetched data, suggestions) belongs to the server
 const EDITABLE = ['dataset_info', 'secondary_curator_info', 'data_descriptor_checks', 'structure_checks', 'kge_metadata_checks', 'file_repository_checks']
@@ -25,6 +26,7 @@ const tabLabel = (text, items) => {
 
 export default function ValidationForm() {
   const { id } = useParams()
+  const navigate = useNavigate()
   const [run, setRun] = useState(null)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -237,6 +239,7 @@ export default function ValidationForm() {
           {run.descriptor?.has_file && <Button href={api.descriptorFileUrl(id)}>Download data descriptor</Button>}
           <Button href={api.exportDocxUrl(id)} target="_blank">Export .docx</Button>
           <Button href={api.exportPdfUrl(id)} target="_blank">Export .pdf</Button>
+          <DeleteRun run={run} onDeleted={() => navigate('/')} />
         </div>
       </div>
 
