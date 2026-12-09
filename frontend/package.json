@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@ant-design/icons": "^5.5.1",
+    "@ant-design/v5-patch-for-react-19": "^1.0.3",
     "@ebrains/assets": "^0.9.1",
     "antd": "^5.21.0",
     "react": "^19.0.0",
