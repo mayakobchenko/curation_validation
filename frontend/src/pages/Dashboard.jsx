@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Table, Button, Empty } from 'antd'
 import { Link, useNavigate } from 'react-router-dom'
 import { api } from '../api.js'
+import DeleteRun from '../components/DeleteRun.jsx'
 
 const when = (iso) => (iso ? new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '')
 
@@ -30,6 +31,7 @@ export default function Dashboard() {
       title: 'Status', dataIndex: 'status', key: 'status', width: 130,
       render: (s) => <span className={`chip ${s === 'submitted' ? 'ok' : 'warn'}`}>{s === 'submitted' ? 'Submitted' : 'In progress'}</span>,
     },
+    { title: '', key: 'del', width: 110, render: (_, r) => <DeleteRun run={r} small onDeleted={() => setRuns((all) => all.filter((x) => x.id !== r.id))} /> },
   ]
 
   return (

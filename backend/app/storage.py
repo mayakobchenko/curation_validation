@@ -67,3 +67,12 @@ def save_descriptor_file(run_id: str, data: bytes) -> None:
 def load_descriptor_file(run_id: str) -> bytes:
     with open(_descriptor_path(run_id), "rb") as f:
         return f.read()
+
+
+def delete(run_id: str) -> None:
+    """Removes the run and the stored copy of its data descriptor for good."""
+    os.remove(_path(run_id))
+    try:
+        os.remove(_descriptor_path(run_id))
+    except FileNotFoundError:
+        pass

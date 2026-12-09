@@ -266,3 +266,13 @@ def test_the_checklist_has_every_point_of_the_form_and_keeps_old_answers():
     labels = [i.label for i in old.file_repository_checks.items]
     assert labels[0] == "Naming convention followed" and old.file_repository_checks.items[0].answer == "YES"
     assert "Service links" in labels and "Licence / Data Descriptor PDF uploaded" in labels and "Retired and unanswered" not in labels
+
+
+def test_a_validation_can_be_deleted_for_good(monkeypatch):
+    patch_sources(monkeypatch)
+    c = login()
+    run = c.post("/api/validations", json={"dataset_version_uuid": DSV}).json()
+    assert c.delete(f"/api/validations/{run['id']}").json() == {"ok": True}
+    assert c.get(f"/api/validations/{run['id']}").status_code == 404
+    assert run["id"] not in [r["id"] for r in c.get("/api/validations").json()]
+    assert c.delete(f"/api/validations/{run['id']}").status_code == 404

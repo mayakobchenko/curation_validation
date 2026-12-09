@@ -103,7 +103,7 @@ DEFAULT_TABLE3_ITEMS = [
 
 DEFAULT_TABLE4_ITEMS = [
     ("Consistency across similar datasets", "Consistency across similar datasets shared via the KG? I.e. across datasets shared by the same group/custodian."),
-    ("File storage", "The designated folder in the internal Collab contains (at least): the curation request form (pdf), the metadata forms (json + excel if the wizard is used) and the DD in docx."),
+    ("File storage", "The designated folder in the internal Collab contains the data descriptor (.docx), and optionally the metadata draft."),
 ]
 
 DEFAULT_TABLE5_DS_DSV_ITEMS = [

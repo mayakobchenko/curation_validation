@@ -217,17 +217,14 @@ def _bucket_subjects(run) -> Optional[tuple[str, str]]:
 
 
 def structure_results(run) -> dict[str, tuple[str, str]]:
+    """File storage: the data descriptor (.docx) must be in the Collab folder; the metadata draft is optional."""
     drive = run.sources.get("drive") or {}
     if not drive.get("ok"):
         return {}
-    names = [n.lower() for n in drive.get("files") or []]
-    have = {"data descriptor (.docx)": bool(run.descriptor),
-            "metadata draft (json)": bool(drive.get("draft")),
-            "curation request form (pdf)": any(n.endswith(".pdf") for n in names)}
-    missing = [k for k, ok in have.items() if not ok]
-    note = ("found: " + ", ".join(k for k, ok in have.items() if ok)) if not missing else "not found at the top of the Collab drive: " + ", ".join(missing)
-    note += "; Excel metadata form: " + ("yes" if any(n.endswith((".xlsx", ".xls")) for n in names) else "no (only needed if the wizard was used)")
-    return {"File storage": ("YES" if not missing else "NO", note)}
+    draft = "the metadata draft is there too" if drive.get("draft") else "no metadata draft (optional)"
+    if run.descriptor:
+        return {"File storage": ("YES", f"{run.descriptor['name']} is in the Collab folder; {draft}")}
+    return {"File storage": ("NO", "no data descriptor (.docx) at the top of the Collab folder; " + draft)}
 
 
 # ------------------------------------------------------------------------------------------------- runner ------
