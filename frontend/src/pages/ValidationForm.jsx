@@ -70,6 +70,11 @@ export default function ValidationForm() {
     message.success('Validation marked as submitted.')
   }
 
+  const reopen = async () => {
+    setRun(await api.reopenRun(id))
+    message.success('Validation reopened for editing.')
+  }
+
   if (loading || !run) return <Spin style={{ marginTop: 48 }} />
 
   const items = [
@@ -224,7 +229,9 @@ export default function ValidationForm() {
           </Form.Item>
         </Form>
         <div className="actions" style={{ marginTop: 4 }}>
-          <Button type="primary" onClick={submit} disabled={run.status === 'submitted'}>Submit validation</Button>
+          {run.status === 'submitted'
+            ? <Button onClick={reopen}>Submitted: reopen for editing</Button>
+            : <Button type="primary" onClick={submit}>Submit validation</Button>}
           <Button onClick={refresh} loading={refreshing}>Fetch again (KG, Collab drive, bucket) &amp; re-run checks</Button>
           <span style={{ flex: 1 }} />
           <Button href={api.exportDocxUrl(id)} target="_blank">Export .docx</Button>

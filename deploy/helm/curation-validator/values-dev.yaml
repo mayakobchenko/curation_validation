@@ -22,3 +22,5 @@ externalSecret:
     kind: SecretStore
     name: curation-automation-curation-validation-dev
   remoteKey: curation-validation-dev/curation-validator               
+llm:
+  redKey: true   # LLM_API_KEY_RED is in Vault: also map it and offer the red-data models

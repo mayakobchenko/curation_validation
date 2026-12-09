@@ -221,3 +221,11 @@ def test_logout_clears_the_session_and_points_to_the_iam_logout(monkeypatch):
     assert body["ok"] and "/protocol/openid-connect/logout?" in body["logout_url"]
     assert "client_id=cid" in body["logout_url"] and "post_logout_redirect_uri=https%3A%2F%2Fapp.example" in body["logout_url"]
     assert "cv_session=" in r.headers["set-cookie"] and "Max-Age=0" in r.headers["set-cookie"]
+
+
+def test_a_submitted_validation_can_be_reopened(monkeypatch):
+    patch_sources(monkeypatch)
+    c = login()
+    run = c.post("/api/validations", json={"dataset_version_uuid": DSV}).json()
+    assert c.post(f"/api/validations/{run['id']}/submit").json()["status"] == "submitted"
+    assert c.post(f"/api/validations/{run['id']}/reopen").json()["status"] == "draft"
