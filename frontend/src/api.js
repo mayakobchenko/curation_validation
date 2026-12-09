@@ -32,6 +32,7 @@ export const api = {
   reopenRun: (id) => request(`/api/validations/${id}/reopen`, { method: 'POST' }),
   submitRun: (id) => request(`/api/validations/${id}/submit`, { method: 'POST' }),
 
+  descriptorFileUrl: (id) => `/api/validations/${id}/descriptor-file`,
   exportDocxUrl: (id) => `/api/validations/${id}/export.docx`,
   exportPdfUrl: (id) => `/api/validations/${id}/export.pdf`,
 }

@@ -1,4 +1,7 @@
-import { Alert, Collapse, Descriptions, Table, Tag, Typography, Space } from 'antd'
+import { DownloadOutlined } from '@ant-design/icons'
+import { Alert, Button, Collapse, Descriptions, Table, Tag, Typography, Space } from 'antd'
+
+import { api } from '../api'
 
 const { Text, Paragraph } = Typography
 
@@ -33,6 +36,12 @@ export default function SourcesPanel({ run }) {
               Library {drive.library}. Data descriptor: {drive.descriptor ? <Tag color="green">{drive.descriptor}</Tag> : <Tag color="red">not found</Tag>}{' '}
               Metadata draft: {drive.draft ? <Tag color="green">found</Tag> : <Tag color="red">not found</Tag>}
             </div>
+            {run.descriptor?.has_file && (
+              <div style={{ marginTop: 8 }}>
+                <Button icon={<DownloadOutlined />} href={api.descriptorFileUrl(run.id)}>Download the data descriptor ({drive.descriptor})</Button>
+              </div>
+            )}
+            {drive.descriptor && !run.descriptor?.has_file && <div><Text type="secondary">Press “Fetch again” to be able to download the data descriptor here.</Text></div>}
             {drive.descriptor_error && <div><Text type="danger">{drive.descriptor_error}</Text></div>}
             {drive.draft_error && <div><Text type="danger">{drive.draft_error}</Text></div>}
           </>

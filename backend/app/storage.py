@@ -22,7 +22,7 @@ def _path(run_id: str) -> str:
 
 
 def create(run: ValidationRun, created_by: str) -> ValidationRun:
-    run.id = str(uuid.uuid4())
+    run.id = run.id or str(uuid.uuid4())
     run.created_at = datetime.now(timezone.utc).isoformat()
     run.created_by = created_by
     save(run)
@@ -50,3 +50,18 @@ def list_all() -> list[ValidationRun]:
                 continue
     runs.sort(key=lambda r: r.created_at or "", reverse=True)   # newest first
     return runs
+
+
+def _descriptor_path(run_id: str) -> str:
+    return os.path.join(settings.DATA_DIR, f"curation-validation_{run_id}.descriptor")
+
+
+def save_descriptor_file(run_id: str, data: bytes) -> None:
+    """The data descriptor exactly as it was fetched from the Collab drive, so a curator can open the original."""
+    with open(_descriptor_path(run_id), "wb") as f:
+        f.write(data)
+
+
+def load_descriptor_file(run_id: str) -> bytes:
+    with open(_descriptor_path(run_id), "rb") as f:
+        return f.read()
