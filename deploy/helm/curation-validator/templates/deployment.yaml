@@ -60,11 +60,24 @@ spec:
               value: {{ .Values.llm.maxTokensParam | quote }}
             - name: LLM_MAX_TOKENS
               value: {{ .Values.llm.maxTokens | quote }}
+            {{- if .Values.llm.models }}
+            - name: LLM_MODELS
+              value: {{ .Values.llm.models | toJson | quote }}
+            - name: LLM_DEFAULT_MODEL
+              value: {{ .Values.llm.defaultModel | default "" | quote }}
+            {{- end }}
             - name: LLM_API_KEY
               valueFrom:
                 secretKeyRef:
                   name: {{ .Values.secrets.existingSecret }}
                   key: {{ .Values.secrets.keys.llmApiKey }}
+            # key for the models approved for red data; optional, so the pod still starts without it
+            - name: LLM_API_KEY_RED
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: {{ .Values.secrets.keys.llmApiKeyRed }}
+                  optional: true
             {{- end }}
             - name: CURATION_VALIDATOR_OIDC_CLIENT_ID
               valueFrom:

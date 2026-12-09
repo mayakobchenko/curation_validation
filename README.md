@@ -58,7 +58,9 @@ The *AI review* tab sends the text of the data descriptor, the KG metadata, the 
 bucket's file names to a language model (any service that speaks the OpenAI chat-completions protocol, such as GPT UiO)
 and shows its findings. It only suggests: the curator's own answers are never changed. Configure it with `LLM_BASE_URL`,
 `LLM_API_KEY` (a secret, kept on the server), `LLM_MODEL`, `LLM_LABEL`, `LLM_MAX_TOKENS_PARAM` (see `.env.example`; in the
-Helm chart `llm.*` and the Vault key `LLM_API_KEY`). The descriptor and the metadata can contain personal data: use a
+Helm chart `llm.*` and the Vault key `LLM_API_KEY`). To let users choose between several models list them in
+`LLM_MODELS` (Helm `llm.models`): models for yellow data use `LLM_API_KEY`, models for red data use a separate
+`LLM_API_KEY_RED`; a model without its key is not offered. The descriptor and the metadata can contain personal data: use a
 service that the data may be sent to.
 
 Tests: `cd backend && pip install -r requirements.txt -r requirements-dev.txt && python -m pytest`.

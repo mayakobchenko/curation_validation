@@ -60,7 +60,12 @@ class Settings:
     # protocol, e.g. the university's GPT UiO). Empty LLM_BASE_URL or LLM_API_KEY switches the review off. The key is
     # a secret of the deployment (Vault), never sent to the browser.
     LLM_BASE_URL: str = os.getenv("LLM_BASE_URL", "")
-    LLM_API_KEY: str = os.getenv("LLM_API_KEY", "")
+    LLM_API_KEY: str = os.getenv("LLM_API_KEY", "")                # the key for models approved up to yellow data
+    LLM_API_KEY_RED: str = os.getenv("LLM_API_KEY_RED", "")        # a separate key for models approved for red data
+    # Several models to choose from: a JSON list of {"id", "label", "data_class": "yellow"|"red", and optionally
+    # "base_url", "max_tokens", "max_tokens_param"}. Empty: the single model of LLM_MODEL / LLM_LABEL below.
+    LLM_MODELS: str = os.getenv("LLM_MODELS", "")
+    LLM_DEFAULT_MODEL: str = os.getenv("LLM_DEFAULT_MODEL", "")    # id of the model the page offers first
     LLM_MODEL: str = os.getenv("LLM_MODEL", "")
     LLM_LABEL: str = os.getenv("LLM_LABEL", "Language model")
     LLM_MAX_TOKENS: int = int(os.getenv("LLM_MAX_TOKENS", "4000"))

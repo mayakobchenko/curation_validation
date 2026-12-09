@@ -108,8 +108,8 @@ def test_llm_review_flow(monkeypatch):
     monkeypatch.setattr(settings, "LLM_MODEL", "m")
     real = llm_review.review
 
-    async def review(text, snap, cmp, bucket, transport=None):
-        return await real(text, snap, cmp, bucket, transport=llm_transport(ANSWER))
+    async def review(text, snap, cmp, bucket, transport=None, model=None):
+        return await real(text, snap, cmp, bucket, transport=llm_transport(ANSWER), model=model)
 
     monkeypatch.setattr(llm_review, "review", review)
     assert c.get("/api/llm").json()["available"] is True
@@ -138,7 +138,7 @@ def test_llm_review_failure_is_reported(monkeypatch):
     monkeypatch.setattr(settings, "LLM_MODEL", "m")
     assert c.get(f"/api/validations/{run['id']}/llm-review").json() == {"status": "idle"}
 
-    async def broken(text, snap, cmp, bucket, transport=None):
+    async def broken(text, snap, cmp, bucket, transport=None, model=None):
         raise llm.LLMError("The language model service answered 500: boom")
 
     monkeypatch.setattr(llm_review, "review", broken)
@@ -150,3 +150,63 @@ def test_llm_review_failure_is_reported(monkeypatch):
         time.sleep(0.05)
     assert status["status"] == "error" and "boom" in status["error"]
     assert c.get(f"/api/validations/{run['id']}").json()["llm_review"] is None
+
+
+MODELS = json.dumps([
+    {"id": "yellow-a", "label": "Yellow A", "data_class": "yellow"},
+    {"id": "red-a", "label": "Red A", "data_class": "red", "max_tokens": 9000, "max_tokens_param": "max_completion_tokens"},
+])
+
+
+def configure_models(monkeypatch, red_key="rk"):
+    monkeypatch.setattr(settings, "LLM_BASE_URL", "https://llm.example/v1")
+    monkeypatch.setattr(settings, "LLM_API_KEY", "yk")
+    monkeypatch.setattr(settings, "LLM_API_KEY_RED", red_key)
+    monkeypatch.setattr(settings, "LLM_MODELS", MODELS)
+    monkeypatch.setattr(settings, "LLM_DEFAULT_MODEL", "")
+
+
+def test_llm_info_lists_the_models_with_their_data_class(monkeypatch):
+    configure_models(monkeypatch)
+    info = login().get("/api/llm").json()
+    assert info["available"] is True and info["default"] == "yellow-a"
+    assert [(m["id"], m["data_class"], m["available"]) for m in info["models"]] == [("yellow-a", "yellow", True), ("red-a", "red", True)]
+    assert "yk" not in json.dumps(info) and "rk" not in json.dumps(info)
+
+
+def test_a_red_model_is_not_offered_without_the_red_key(monkeypatch):
+    configure_models(monkeypatch, red_key="")
+    c = login()
+    info = c.get("/api/llm").json()
+    assert {m["id"]: m["available"] for m in info["models"]} == {"yellow-a": True, "red-a": False}
+    patch_sources(monkeypatch)
+    run = c.post("/api/validations", json={"dataset_version_uuid": DSV}).json()
+    r = c.post(f"/api/validations/{run['id']}/llm-review", json={"model": "red-a"})
+    assert r.status_code == 422 and "red-data key" in r.json()["detail"]
+    assert c.post(f"/api/validations/{run['id']}/llm-review", json={"model": "nope"}).status_code == 422
+
+
+def test_review_uses_the_chosen_model_and_the_key_of_its_data_class(monkeypatch):
+    configure_models(monkeypatch)
+    patch_sources(monkeypatch)
+    seen = []
+    real = llm_review.review
+
+    async def review(text, snap, cmp, bucket, transport=None, model=None):
+        return await real(text, snap, cmp, bucket, transport=llm_transport(ANSWER, seen=seen), model=model)
+
+    monkeypatch.setattr(llm_review, "review", review)
+    c = login()
+    run = c.post("/api/validations", json={"dataset_version_uuid": DSV}).json()
+    assert c.post(f"/api/validations/{run['id']}/llm-review", json={"model": "red-a"}).json()["model"] == "red-a"
+    for _ in range(100):
+        status = c.get(f"/api/validations/{run['id']}/llm-review").json()
+        if status["status"] != "running":
+            break
+        time.sleep(0.05)
+    assert status["status"] == "done" and status["model"] == "red-a"
+    body, headers = seen
+    assert body["model"] == "red-a" and body["max_completion_tokens"] == 9000 and "max_tokens" not in body
+    assert headers["authorization"] == "Bearer rk"                      # the red key, not the yellow one
+    done = c.get(f"/api/validations/{run['id']}").json()["llm_review"]
+    assert done["model"] == "red-a" and done["service"] == "Red A" and done["data_class"] == "red"

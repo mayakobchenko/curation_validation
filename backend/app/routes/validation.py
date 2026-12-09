@@ -3,7 +3,10 @@ import logging
 import re
 from datetime import date, datetime, timezone
 
+from typing import Optional
+
 from fastapi import APIRouter, Depends, Request, HTTPException
+from pydantic import BaseModel
 
 from ..auth import get_current_user
 from ..models import ValidationRun, new_validation_run
@@ -180,11 +183,15 @@ _JOBS: dict[str, dict] = {}
 _TASKS: set = set()
 
 
+class LlmReviewRequest(BaseModel):
+    model: Optional[str] = None            # id of one of the offered models; empty: the deployment's default
+
+
 def _job_view(run_id: str) -> dict:
     job = _JOBS.get(run_id)
     if not job:
         return {"status": "idle"}
-    return {k: job.get(k) for k in ("status", "error", "started_at", "finished_at")}
+    return {k: job.get(k) for k in ("status", "error", "started_at", "finished_at", "model")}
 
 
 async def _review_job(run_id: str) -> None:
@@ -192,7 +199,8 @@ async def _review_job(run_id: str) -> None:
     try:
         run = storage.load(run_id)
         result = await llm_review.review((run.descriptor or {}).get("text", ""), run.kg_snapshot or {},
-                                         run.comparison and run.comparison.get("draft"), run.bucket)
+                                         run.comparison and run.comparison.get("draft"), run.bucket,
+                                         model=job.get("model"))
         result["requested_by"] = job.get("requested_by", "")
         run = storage.load(run_id)          # the curator may have answered items meanwhile: write on the newest copy
         run.llm_review = result
@@ -212,18 +220,22 @@ async def _review_job(run_id: str) -> None:
 
 
 @router.post("/{run_id}/llm-review")
-async def run_llm_review(run_id: str, user=Depends(get_current_user)):
+async def run_llm_review(run_id: str, payload: Optional[LlmReviewRequest] = None, user=Depends(get_current_user)):
     """Starts the language model's reading of the data descriptor against the KG metadata and the bucket and answers
     at once; follow it with GET .../llm-review. The result is a set of suggestions; the curator's answers are not
     changed."""
     run = storage.load(run_id)
     if not llm.available():
         raise HTTPException(status_code=503, detail="No language model is configured for this deployment.")
+    try:
+        chosen = llm.resolve(payload.model if payload else None)     # unknown model, or no key for its data class
+    except llm.LLMError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
     if not (run.descriptor or {}).get("text", "").strip():
         raise HTTPException(status_code=422, detail="There is no data descriptor text to review. Fetch the data descriptor from the Collab drive first.")
     if _JOBS.get(run_id, {}).get("status") != "running":
         _JOBS[run_id] = {"status": "running", "error": None, "started_at": _now(), "finished_at": None,
-                         "requested_by": user.get("email") or user.get("name") or ""}
+                         "model": chosen["id"], "requested_by": user.get("email") or user.get("name") or ""}
         task = asyncio.create_task(_review_job(run_id))
         _TASKS.add(task)
         task.add_done_callback(_TASKS.discard)
