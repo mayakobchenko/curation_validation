@@ -57,7 +57,7 @@ llm:
   model: Qwen/Qwen3.8-27B-FP8
   label: "GPT UiO (Qwen3.8-27B)"
   maxTokensParam: max_tokens
-  maxTokens: 8000
+  maxTokens: 16000
 
 externalSecret:
   enabled: false
