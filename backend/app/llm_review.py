@@ -102,11 +102,12 @@ def parse_answer(text: str) -> dict:
 
 
 async def review(descriptor_text: str, snapshot: dict, comparison: Optional[dict], bucket: Optional[dict],
-                 transport: Optional[httpx.AsyncBaseTransport] = None) -> dict:
+                 transport: Optional[httpx.AsyncBaseTransport] = None, model: Optional[str] = None) -> dict:
     if not descriptor_text.strip():
         raise llm.LLMError("There is no data descriptor text to review. Fetch the data descriptor from the Collab drive first.")
     prompt = build_prompt(descriptor_text, snapshot, comparison, bucket)
-    text, usage = await llm.chat(SYSTEM, prompt, transport=transport)
+    text, usage = await llm.chat(SYSTEM, prompt, transport=transport, model=model)
+    used = usage.pop("model")
     try:
         result = parse_answer(text)
     except llm.LLMError as exc:
@@ -114,11 +115,11 @@ async def review(descriptor_text: str, snapshot: dict, comparison: Optional[dict
         stop = usage.get("stop_reason")
         if stop == "length":
             raise llm.LLMError(
-                f"The model reached the output limit ({settings.LLM_MAX_TOKENS_PARAM}={settings.LLM_MAX_TOKENS}) before it finished "
+                f"The model reached the output limit ({usage.get('max_tokens_param')}={usage.get('max_tokens')}) before it finished "
                 f"its answer; {'it wrote nothing yet' if not text.strip() else 'the answer was cut off'}. "
-                "Raise llm.maxTokens (for example to 16000) in the Helm values.")
+                "Raise max_tokens for this model (llm.models in the Helm values, for example to 16000).")
         snippet = " ".join(text.split())[:200]
         raise llm.LLMError(f"{exc} (the model stopped with '{stop}'; the answer began: \"{snippet}\")")
-    result.update({"model": settings.LLM_MODEL, "service": settings.LLM_LABEL,
+    result.update({"model": used["id"], "service": used["label"], "data_class": used["data_class"],
                    "created_at": datetime.now(timezone.utc).isoformat(), "usage": usage})
     return result

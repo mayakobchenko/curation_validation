@@ -121,3 +121,6 @@ h1.page-title { margin-top: 4px; }
   .fields { grid-template-columns: 1fr; }
   .brand-name { display: none; }
 }
+
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 8px; }
+.dot-yellow { background: #f5c400; } .dot-red { background: #e5334b; }

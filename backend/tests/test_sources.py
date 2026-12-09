@@ -202,7 +202,7 @@ def test_long_descriptor_is_cut_to_the_prompt_budget():
 def test_review_explains_an_empty_answer_at_the_output_limit(monkeypatch):
     import pytest
     configure(monkeypatch)
-    with pytest.raises(llm.LLMError, match="output limit.*wrote nothing yet.*maxTokens"):
+    with pytest.raises(llm.LLMError, match="output limit.*wrote nothing yet.*max_tokens"):
         asyncio.run(llm_review.review("text", snapshot(), None, None, transport=llm_transport("", finish="length")))
     with pytest.raises(llm.LLMError, match="stopped with 'stop'.*Sorry, I cannot"):
         asyncio.run(llm_review.review("text", snapshot(), None, None, transport=llm_transport("Sorry, I cannot do that.")))

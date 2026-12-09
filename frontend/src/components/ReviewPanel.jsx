@@ -1,19 +1,29 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Alert, Button, Table, Tag, Typography, message } from 'antd'
+import { Alert, Button, Select, Table, Tag, Typography, message } from 'antd'
 import { api } from '../api.js'
 
 const { Paragraph, Text } = Typography
+const CLASS_INFO = {
+  yellow: { name: 'Yellow data', note: 'Approved for data up to the yellow class. Do not use it for confidential (red) data.' },
+  red: { name: 'Red data', note: 'Approved for confidential (red) data.' },
+}
+const dot = (c) => <span className={`dot dot-${c}`} />
 const VERDICT = { ok: ['green', 'consistent'], issue: ['red', 'issue'], unclear: ['default', 'unclear'] }
 
 export default function ReviewPanel({ run, onRun }) {
   const [llm, setLlm] = useState(null)
+  const [model, setModel] = useState(null)
   const [busy, setBusy] = useState(false)
   const [startedAt, setStartedAt] = useState(null)
   const [failure, setFailure] = useState(null)
   const [elapsed, setElapsed] = useState(0)
   const timer = useRef(null)
   const alive = useRef(true)
-  useEffect(() => { api.llmInfo().then(setLlm).catch(() => setLlm({ available: false })) }, [])
+  useEffect(() => {
+    api.llmInfo().then((info) => { setLlm(info); setModel(info.default || null) }).catch(() => setLlm({ available: false }))
+  }, [])
+  const options = (llm?.models || []).filter((m) => m.available)
+  const chosen = options.find((m) => m.id === model)
 
   // The model can take minutes, so the review runs on the server and the page asks how it is going every few seconds.
   const poll = useCallback(async () => {
@@ -60,7 +70,7 @@ export default function ReviewPanel({ run, onRun }) {
     setFailure(null)
     setStartedAt(Date.now())
     try {
-      await api.llmReview(run.id)
+      await api.llmReview(run.id, model)
       clearTimeout(timer.current)
       timer.current = setTimeout(poll, 2000)
     } catch (e) {
@@ -79,15 +89,30 @@ export default function ReviewPanel({ run, onRun }) {
         description={
           <>
             It compares title, abstract, persons, subjects, tissue samples, techniques, licence and the file organisation, and looks for
-            template text and typos. What is sent to {llm?.label || 'the language model service'}: the text of the data descriptor, the metadata of
+            template text and typos. What is sent to {chosen?.label || llm?.label || 'the language model service'}: the text of the data descriptor, the metadata of
             the collab space in the KG, the differences found against the metadata draft, and the <b>file names</b> of the bucket (no file contents).
             The result is a set of <b>suggestions</b>: your own Yes/No answers are never changed.
           </>
         } />
       {llm && !llm.available && <Alert type="warning" showIcon style={{ marginBottom: 16 }} message="No language model is configured for this deployment (LLM_BASE_URL, LLM_API_KEY, LLM_MODEL)." />}
       {!hasText && <Alert type="warning" showIcon style={{ marginBottom: 16 }} message="There is no data descriptor text yet: fetch the data descriptor from the Collab drive first (see Sources)." />}
-      <Button type="primary" loading={busy} disabled={!llm?.available || !hasText} onClick={start}>
-        {review ? 'Run the review again' : `Review with ${llm?.label || 'the language model'}`}
+      {options.length > 0 && (
+        <div style={{ marginBottom: 16, maxWidth: 520 }}>
+          <div className="eyebrow" style={{ marginBottom: 6 }}>Language model</div>
+          <Select style={{ width: '100%' }} size="large" value={model} onChange={setModel} disabled={busy}
+            options={['yellow', 'red'].map((c) => ({
+              label: <span>{dot(c)}{CLASS_INFO[c].name}</span>,
+              options: options.filter((m) => m.data_class === c).map((m) => ({ value: m.id, label: <span>{dot(c)}{m.label}</span> })),
+            })).filter((g) => g.options.length)} />
+          {chosen && (
+            <Paragraph type={chosen.data_class === 'red' ? undefined : 'secondary'} style={{ margin: '8px 0 0', fontSize: 13 }}>
+              <b>{CLASS_INFO[chosen.data_class].name}.</b> {CLASS_INFO[chosen.data_class].note}
+            </Paragraph>
+          )}
+        </div>
+      )}
+      <Button type="primary" loading={busy} disabled={!llm?.available || !hasText || !chosen} onClick={start}>
+        {review ? 'Run the review again' : `Review with ${chosen?.label || llm?.label || 'the language model'}`}
       </Button>
       {busy && <Text type="secondary" style={{ marginLeft: 12 }}>The model is reading ({Math.floor(elapsed / 60)}:{String(elapsed % 60).padStart(2, '0')}). This can take several minutes; you can keep working on other tabs.</Text>}
 
@@ -97,7 +122,7 @@ export default function ReviewPanel({ run, onRun }) {
       {review && (
         <div style={{ marginTop: 24 }}>
           <Paragraph type="secondary">
-            {review.service} ({review.model}), {new Date(review.created_at).toLocaleString()}
+            {review.data_class && <Tag color={review.data_class === 'red' ? 'red' : 'gold'}>{review.data_class} data model</Tag>}{review.service} ({review.model}), {new Date(review.created_at).toLocaleString()}
           </Paragraph>
           <Paragraph>{review.summary}</Paragraph>
           <Table size="small" pagination={false} rowKey={(r) => `${r.area}|${r.item}`} dataSource={review.findings}
