@@ -29,6 +29,7 @@ export const api = {
   llmReview: (id, model) => request(`/api/validations/${id}/llm-review`, { method: 'POST', body: JSON.stringify({ model: model || null }) }),
   llmReviewStatus: (id) => request(`/api/validations/${id}/llm-review`),
   llmInfo: () => request('/api/llm'),
+  reopenRun: (id) => request(`/api/validations/${id}/reopen`, { method: 'POST' }),
   submitRun: (id) => request(`/api/validations/${id}/submit`, { method: 'POST' }),
 
   exportDocxUrl: (id) => `/api/validations/${id}/export.docx`,

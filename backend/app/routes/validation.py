@@ -256,6 +256,14 @@ async def submit_run(run_id: str, user=Depends(get_current_user)):
     return run.model_dump()
 
 
+@router.post("/{run_id}/reopen")
+async def reopen_run(run_id: str, user=Depends(get_current_user)):
+    run = storage.load(run_id)
+    run.status = "draft"
+    storage.save(run)
+    return run.model_dump()
+
+
 @info_router.get("/llm")
 async def llm_info(user=Depends(get_current_user)):
     return llm.info()

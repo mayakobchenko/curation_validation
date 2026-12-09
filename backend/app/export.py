@@ -93,10 +93,15 @@ def render_pdf(run: ValidationRun) -> bytes:
         docx_path = os.path.join(tmp, "validation.docx")
         with open(docx_path, "wb") as f:
             f.write(docx_bytes)
+        # LibreOffice writes a user profile and stops with exit status 77 when it cannot (the container's home folder is
+        # not writable): give it a profile folder of its own inside the temporary directory.
+        profile = os.path.join(tmp, "lo-profile")
         subprocess.run(
-            ["libreoffice", "--headless", "--convert-to", "pdf", "--outdir", tmp, docx_path],
+            ["libreoffice", f"-env:UserInstallation=file://{profile}", "--headless", "--convert-to", "pdf",
+             "--outdir", tmp, docx_path],
             check=True,
-            timeout=60,
+            timeout=120,
+            env={**os.environ, "HOME": tmp},
         )
         pdf_path = os.path.join(tmp, "validation.pdf")
         with open(pdf_path, "rb") as f:
