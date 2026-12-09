@@ -210,3 +210,14 @@ def test_review_uses_the_chosen_model_and_the_key_of_its_data_class(monkeypatch)
     assert headers["authorization"] == "Bearer rk"                      # the red key, not the yellow one
     done = c.get(f"/api/validations/{run['id']}").json()["llm_review"]
     assert done["model"] == "red-a" and done["service"] == "Red A" and done["data_class"] == "red"
+
+
+def test_logout_clears_the_session_and_points_to_the_iam_logout(monkeypatch):
+    monkeypatch.setattr(settings, "DEV_MODE", False)
+    monkeypatch.setattr(settings, "OIDC_CLIENT_ID", "cid")
+    monkeypatch.setattr(settings, "FRONTEND_ORIGIN", "https://app.example")
+    r = login().post("/auth/logout")
+    body = r.json()
+    assert body["ok"] and "/protocol/openid-connect/logout?" in body["logout_url"]
+    assert "client_id=cid" in body["logout_url"] and "post_logout_redirect_uri=https%3A%2F%2Fapp.example" in body["logout_url"]
+    assert "cv_session=" in r.headers["set-cookie"] and "Max-Age=0" in r.headers["set-cookie"]

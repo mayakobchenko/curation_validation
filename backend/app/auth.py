@@ -155,5 +155,12 @@ async def me(request: Request):
 
 @router.post("/logout")
 async def logout(response: Response):
-    response.delete_cookie(SESSION_COOKIE)
-    return {"ok": True}
+    """End the app's session and tell the page where to end the EBRAINS IAM session too. Without that second step the
+    next page load sends the browser to IAM, which still knows the curator and logs them straight back in."""
+    response.delete_cookie(SESSION_COOKIE, secure=not settings.DEV_MODE, httponly=True, samesite="lax")
+    logout_url = None
+    if not settings.DEV_MODE:
+        from urllib.parse import urlencode
+        logout_url = f"{settings.iam_issuer}/protocol/openid-connect/logout?" + urlencode(
+            {"client_id": settings.OIDC_CLIENT_ID, "post_logout_redirect_uri": settings.FRONTEND_ORIGIN})
+    return {"ok": True, "logout_url": logout_url}
