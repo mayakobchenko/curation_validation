@@ -51,7 +51,9 @@ def test_a_run_needs_only_the_dataset_version_and_the_gitlab_issue(monkeypatch):
     assert run["sources"]["bucket"]["files"] == 2 and run["descriptor"]["text"].startswith("Title")
     assert run["comparison"]["draft"]["counts"]["only_in_kg"] >= 1
     t3 = {i["label"]: i for i in run["data_descriptor_checks"]["items"]}
-    assert t3["Data Descriptor present and uploaded"]["auto_result"] == "NO"          # the bucket has no descriptor PDF
+    assert t3["Data Descriptor present and uploaded"]["auto_result"] == "YES"         # in the drive; the bucket's PDF comes later
+    t6 = {i["label"]: i for i in run["file_repository_checks"]["items"]}
+    assert t6["Data Descriptor PDF uploaded"]["auto_result"] == "NA"                  # not an error at the validation stage
     t6 = {i["label"]: i for i in run["file_repository_checks"]["items"]}
     assert t6["Naming convention followed"]["auto_result"] == "YES"
 
@@ -246,3 +248,21 @@ def test_the_fetched_data_descriptor_can_be_downloaded(monkeypatch):
 def test_the_review_prompt_compares_with_the_kg_and_not_with_the_draft():
     prompt = llm_review.build_prompt("text", {"datasetVersion": {}}, {"findings": [{"status": "only_in_kg"}]}, None)
     assert "<kg_metadata>" in prompt and "<comparison>" not in prompt
+
+
+def test_the_checklist_has_every_point_of_the_form_and_keeps_old_answers():
+    from app.models import new_validation_run, sync_checklist, CheckItem
+    run = new_validation_run()
+    assert len(run.data_descriptor_checks.items) + len(run.structure_checks.items) == 7
+    assert len(run.kge_metadata_checks.dataset_and_version) == 22 and len(run.kge_metadata_checks.subjects) == 9
+    assert len(run.kge_metadata_checks.tissue_samples) == 10 and len(run.kge_metadata_checks.project) == 13
+    assert len(run.file_repository_checks.items) == 11 and all(i.description for i in run.file_repository_checks.items)
+    # a run saved with the old, shorter checklist: answers survive, missing items appear, an answered retired item stays
+    old = new_validation_run()
+    old.file_repository_checks.items = [CheckItem(label="Naming convention followed", answer="YES", comment="ok"),
+                                        CheckItem(label="Licence / Data Descriptor PDF uploaded", answer="NO"),
+                                        CheckItem(label="Retired and unanswered")]
+    sync_checklist(old)
+    labels = [i.label for i in old.file_repository_checks.items]
+    assert labels[0] == "Naming convention followed" and old.file_repository_checks.items[0].answer == "YES"
+    assert "Service links" in labels and "Licence / Data Descriptor PDF uploaded" in labels and "Retired and unanswered" not in labels

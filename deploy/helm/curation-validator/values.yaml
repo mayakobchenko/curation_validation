@@ -60,24 +60,25 @@ llm:
   maxTokensParam: max_tokens
   maxTokens: 16000
   # Models users can choose from. dataClass "yellow" uses the Vault key LLM_API_KEY, "red" uses LLM_API_KEY_RED.
-  # id = the model id exactly as GPT UiO shows it; optional per model: maxTokens, maxTokensParam
+  # id = the model id exactly as GPT UiO shows it; images: true = the model accepts pictures;
+  # optional per model: maxTokens, maxTokensParam
   # (Azure GPT-5 style models usually need max_completion_tokens). A model whose key is missing is hidden.
   # Leave the list empty to offer only the single model above.
   defaultModel: Qwen/Qwen3.8-27B-FP8
   models:
-    - {id: Qwen/Qwen3.8-27B-FP8, label: "Qwen 3.8 27B", dataClass: yellow}
-    - {id: google/gemma-4-31B-it, label: "Gemma 4 31B", dataClass: yellow}
-    - {id: moonshotai/Kimi-K2.6, label: "Kimi K2.6", dataClass: yellow}
-    - {id: mistralai/Mistral-Medium-3.5-128B, label: "Mistral Medium 3.5 128B", dataClass: yellow}
+    - {id: Qwen/Qwen3.8-27B-FP8, label: "Qwen 3.8 27B", dataClass: yellow, images: true}
+    - {id: google/gemma-4-31B-it, label: "Gemma 4 31B", dataClass: yellow, images: true}
+    - {id: moonshotai/Kimi-K2.6, label: "Kimi K2.6", dataClass: yellow, images: true}
+    - {id: mistralai/Mistral-Medium-3.5-128B, label: "Mistral Medium 3.5 128B", dataClass: yellow, images: true}
     - {id: NorwAI/NorwAI-Magistral-24B-reasoning, label: "NorwAI Magistral 24B", dataClass: yellow}
     - {id: norallm/normistral-11b-thinking, label: "NorMistral 11B Thinking", dataClass: yellow}
-    - {id: gpt-5, label: "GPT-5", dataClass: yellow, maxTokensParam: max_completion_tokens}
-    - {id: gpt-5-mini, label: "GPT-5 mini", dataClass: yellow, maxTokensParam: max_completion_tokens}
-    - {id: gpt-5.1, label: "GPT-5.1 Thinking", dataClass: yellow, maxTokensParam: max_completion_tokens}
-    - {id: gpt-5.4, label: "GPT-5.4", dataClass: yellow, maxTokensParam: max_completion_tokens}
-    - {id: gpt-6-luna, label: "GPT 6 Luna", dataClass: yellow, maxTokensParam: max_completion_tokens}
-    - {id: gpt-6.1-sol, label: "GPT 6.1 Sol", dataClass: yellow, maxTokensParam: max_completion_tokens}
-    - {id: gpt-6.1-terra, label: "GPT 6.1 Terra", dataClass: yellow, maxTokensParam: max_completion_tokens}
+    - {id: gpt-5, label: "GPT-5", dataClass: yellow, maxTokensParam: max_completion_tokens, images: true}
+    - {id: gpt-5-mini, label: "GPT-5 mini", dataClass: yellow, maxTokensParam: max_completion_tokens, images: true}
+    - {id: gpt-5.1, label: "GPT-5.1 Thinking", dataClass: yellow, maxTokensParam: max_completion_tokens, images: true}
+    - {id: gpt-5.4, label: "GPT-5.4", dataClass: yellow, maxTokensParam: max_completion_tokens, images: true}
+    - {id: gpt-6-luna, label: "GPT 6 Luna", dataClass: yellow, maxTokensParam: max_completion_tokens, images: true}
+    - {id: gpt-6.1-sol, label: "GPT 6.1 Sol", dataClass: yellow, maxTokensParam: max_completion_tokens, images: true}
+    - {id: gpt-6.1-terra, label: "GPT 6.1 Terra", dataClass: yellow, maxTokensParam: max_completion_tokens, images: true}
     - {id: gpt-oss-120b, label: "GPT-OSS 120B", dataClass: red}
     - {id: Inferact/GLM-5.3-NVFP4, label: "GLM 5.3", dataClass: red}
   # Set true once LLM_API_KEY_RED exists in Vault (otherwise the whole ExternalSecret fails on the missing property).

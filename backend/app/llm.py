@@ -38,6 +38,7 @@ def _entries() -> list[dict]:
         data_class = "red" if str(m.get("data_class") or m.get("dataClass") or "yellow").lower() == "red" else "yellow"
         out.append({
             "id": str(m["id"]), "label": str(m.get("label") or m["id"]), "data_class": data_class,
+            "images": bool(m.get("images")),          # the model accepts pictures (informational: the review sends text only)
             "base_url": str(m.get("base_url") or m.get("baseUrl") or settings.LLM_BASE_URL),
             "max_tokens": int(m.get("max_tokens") or m.get("maxTokens") or settings.LLM_MAX_TOKENS),
             "max_tokens_param": str(m.get("max_tokens_param") or m.get("maxTokensParam") or settings.LLM_MAX_TOKENS_PARAM),
@@ -56,7 +57,7 @@ def _usable(entry: dict) -> bool:
 def models() -> list[dict]:
     """What the page may offer: id, label, data class, and whether the deployment has the key for it."""
     try:
-        return [{"id": e["id"], "label": e["label"], "data_class": e["data_class"], "available": _usable(e)} for e in _entries()]
+        return [{"id": e["id"], "label": e["label"], "data_class": e["data_class"], "images": e["images"], "available": _usable(e)} for e in _entries()]
     except LLMError:
         return []
 
