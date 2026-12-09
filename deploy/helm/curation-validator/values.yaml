@@ -67,6 +67,7 @@ llm:
   models:
     - {id: Qwen/Qwen3.8-27B-FP8, label: "Qwen 3.8 27B", dataClass: yellow}
     - {id: moonshotai/Kimi-K2.6, label: "Kimi K2.6", dataClass: yellow}
+    - {id: google/gemma-4-31B-it, label: "Gemma 4 31B", dataClass: yellow}
     - {id: gpt-5.4, label: "GPT-5.4", dataClass: yellow, maxTokensParam: max_completion_tokens}
     - {id: gpt-oss-120b, label: "GPT-OSS 120B", dataClass: red}
   # Set true once LLM_API_KEY_RED exists in Vault (otherwise the whole ExternalSecret fails on the missing property).
