@@ -29,7 +29,7 @@ export default function TopBar() {
         <div className="userchip">
           {user && <><span className="avatar">{initials(user.name)}</span><span>{user.name}</span></>}
           {user ? (
-            <Button onClick={() => api.logout().then(() => window.location.reload())}>Log out</Button>
+            <Button onClick={() => api.logout().then((r) => { window.location.href = r.logout_url || '/' })}>Log out</Button>
           ) : (
             <Button type="primary" href="/auth/login">Log in</Button>
           )}
