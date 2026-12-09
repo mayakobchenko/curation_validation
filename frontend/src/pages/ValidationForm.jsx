@@ -234,6 +234,7 @@ export default function ValidationForm() {
             : <Button type="primary" onClick={submit}>Submit validation</Button>}
           <Button onClick={refresh} loading={refreshing}>Fetch again (KG, Collab drive, bucket) &amp; re-run checks</Button>
           <span style={{ flex: 1 }} />
+          {run.descriptor?.has_file && <Button href={api.descriptorFileUrl(id)}>Download data descriptor</Button>}
           <Button href={api.exportDocxUrl(id)} target="_blank">Export .docx</Button>
           <Button href={api.exportPdfUrl(id)} target="_blank">Export .pdf</Button>
         </div>

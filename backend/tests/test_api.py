@@ -229,3 +229,20 @@ def test_a_submitted_validation_can_be_reopened(monkeypatch):
     run = c.post("/api/validations", json={"dataset_version_uuid": DSV}).json()
     assert c.post(f"/api/validations/{run['id']}/submit").json()["status"] == "submitted"
     assert c.post(f"/api/validations/{run['id']}/reopen").json()["status"] == "draft"
+
+
+def test_the_fetched_data_descriptor_can_be_downloaded(monkeypatch):
+    patch_sources(monkeypatch)
+    c = login()
+    run = c.post("/api/validations", json={"dataset_version_uuid": DSV}).json()
+    r = c.get(f"/api/validations/{run['id']}/descriptor-file")
+    if run["descriptor"]:
+        assert run["descriptor"]["has_file"] and r.status_code == 200 and r.content
+        assert "attachment" in r.headers["content-disposition"]
+    else:
+        assert r.status_code == 404
+
+
+def test_the_review_prompt_compares_with_the_kg_and_not_with_the_draft():
+    prompt = llm_review.build_prompt("text", {"datasetVersion": {}}, {"findings": [{"status": "only_in_kg"}]}, None)
+    assert "<kg_metadata>" in prompt and "<comparison>" not in prompt

@@ -105,7 +105,15 @@ h1.page-title { margin-top: 4px; }
 .ans .ant-radio-button-wrapper-checked.ans-pending { background: var(--warn-soft); color: var(--warn-text); border-color: #e0c000; }
 .ans .ant-radio-button-wrapper-checked::before { display: none !important; }
 
+/* all tabs stay visible, on as many rows as needed, instead of folding into a "..." menu */
 .tabs-card .ant-tabs-nav { margin-bottom: 18px; }
+.tabs-card .ant-tabs-nav-wrap { overflow: visible !important; }
+.tabs-card .ant-tabs-nav-wrap::before, .tabs-card .ant-tabs-nav-wrap::after { display: none !important; }
+.tabs-card .ant-tabs-nav-list { flex-wrap: wrap; transform: none !important; row-gap: 4px; }
+.tabs-card .ant-tabs-nav-operations { display: none !important; }
+.tabs-card .ant-tabs-ink-bar { display: none; }
+.tabs-card .ant-tabs-tab { padding: 8px 14px; margin: 0 !important; border-radius: 8px; }
+.tabs-card .ant-tabs-tab-active { background: var(--surface-2); box-shadow: inset 0 -2px 0 var(--accent-dark); }
 .tab-count { margin-left: 6px; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 99px; background: var(--warn-soft); color: var(--warn-text); }
 .tab-count.done { background: var(--ok-soft); color: var(--ok-text); }
 

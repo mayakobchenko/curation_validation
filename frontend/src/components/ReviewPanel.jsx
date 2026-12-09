@@ -90,7 +90,7 @@ export default function ReviewPanel({ run, onRun }) {
           <>
             It compares title, abstract, persons, subjects, tissue samples, techniques, licence and the file organisation, and looks for
             template text and typos. What is sent to {chosen?.label || llm?.label || 'the language model service'}: the text of the data descriptor, the metadata of
-            the collab space in the KG, the differences found against the metadata draft, and the <b>file names</b> of the bucket (no file contents).
+            the collab space in the KG, and the <b>file names</b> of the bucket (no file contents). The KG is the reference; the metadata draft is not sent, so settle the differences on the <i>Draft vs KG</i> tab first.
             The result is a set of <b>suggestions</b>: your own Yes/No answers are never changed.
           </>
         } />

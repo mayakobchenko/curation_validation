@@ -3,9 +3,12 @@ import logging
 import re
 from datetime import date, datetime, timezone
 
+import uuid
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Request, HTTPException
+from urllib.parse import quote
+
+from fastapi import APIRouter, Depends, Request, HTTPException, Response
 from pydantic import BaseModel
 
 from ..auth import get_current_user
@@ -37,9 +40,11 @@ async def _fetch_drive(run: ValidationRun, token: str) -> None:
               "descriptor": (result["descriptor"] or {}).get("name"), "draft": bool(result["draft"])}
     run.descriptor, run.draft = None, None
     if result["descriptor"]:
+        if run.id:
+            storage.save_descriptor_file(run.id, result["descriptor"]["bytes"])
         try:
             text = await asyncio.to_thread(descriptor.descriptor_text, result["descriptor"]["bytes"], result["descriptor"]["name"])
-            run.descriptor = {"name": result["descriptor"]["name"], "text": text}
+            run.descriptor = {"name": result["descriptor"]["name"], "text": text, "has_file": bool(run.id)}
         except Exception as exc:  # a file Word cannot be read from must not stop the validation
             status["descriptor_error"] = f"The data descriptor {result['descriptor']['name']} could not be read: {exc}"
     if result["draft"]:
@@ -116,6 +121,7 @@ async def start_run(request: Request, user=Depends(get_current_user)):
         raise HTTPException(status_code=400, detail="dataset_version_uuid must be a dataset version UUID")
 
     run = new_validation_run(dsv_uuid)
+    run.id = str(uuid.uuid4())      # known before the fetch, which stores the descriptor file under it
     run.dataset_info.gitlab_issue_url = str(body.get("gitlab_issue_url", "")).strip()
     run.dataset_info.primary_curator_name = str(body.get("primary_curator_name", "")).strip()
     run.secondary_curator_info.secondary_curator_name = user.get("name") or ""
@@ -246,6 +252,19 @@ async def run_llm_review(run_id: str, payload: Optional[LlmReviewRequest] = None
 async def llm_review_status(run_id: str, user=Depends(get_current_user)):
     storage.load(run_id)
     return _job_view(run_id)
+
+
+@router.get("/{run_id}/descriptor-file")
+async def descriptor_file(run_id: str, user=Depends(get_current_user)):
+    """The data descriptor as fetched from the Collab drive (the original Word file)."""
+    try:
+        run = storage.load(run_id)
+        data = storage.load_descriptor_file(run_id)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="No data descriptor has been fetched for this validation yet. Use 'Fetch again'.")
+    name = (run.descriptor or {}).get("name") or "data_descriptor.docx"
+    return Response(content=data, media_type="application/octet-stream",
+                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}"})
 
 
 @router.post("/{run_id}/submit")
