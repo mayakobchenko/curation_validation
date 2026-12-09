@@ -102,11 +102,15 @@ export default function ReviewPanel({ run, onRun }) {
           <Select style={{ width: '100%' }} size="large" value={model} onChange={setModel} disabled={busy}
             options={['yellow', 'red'].map((c) => ({
               label: <span>{dot(c)}{CLASS_INFO[c].name}</span>,
-              options: options.filter((m) => m.data_class === c).map((m) => ({ value: m.id, label: <span>{dot(c)}{m.label}</span> })),
+              options: options.filter((m) => m.data_class === c).map((m) => ({
+                value: m.id,
+                label: <span>{dot(c)}{m.label}<Tag style={{ marginLeft: 8 }} color={m.images ? 'blue' : undefined}>{m.images ? 'images' : 'text only'}</Tag></span>,
+              })),
             })).filter((g) => g.options.length)} />
           {chosen && (
             <Paragraph type={chosen.data_class === 'red' ? undefined : 'secondary'} style={{ margin: '8px 0 0', fontSize: 13 }}>
-              <b>{CLASS_INFO[chosen.data_class].name}.</b> {CLASS_INFO[chosen.data_class].note}
+              <b>{CLASS_INFO[chosen.data_class].name}.</b> {CLASS_INFO[chosen.data_class].note}{' '}
+              {chosen.images ? 'This model can also read pictures.' : 'This model reads text only.'} The review itself sends text only.
             </Paragraph>
           )}
         </div>

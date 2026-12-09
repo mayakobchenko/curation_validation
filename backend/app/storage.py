@@ -12,7 +12,7 @@ import uuid
 from datetime import datetime, timezone
 
 from .config import settings
-from .models import ValidationRun
+from .models import ValidationRun, sync_checklist
 
 os.makedirs(settings.DATA_DIR, exist_ok=True)
 
@@ -36,7 +36,9 @@ def save(run: ValidationRun) -> None:
 
 def load(run_id: str) -> ValidationRun:
     with open(_path(run_id), "r", encoding="utf-8") as f:
-        return ValidationRun.model_validate_json(f.read())
+        run = ValidationRun.model_validate_json(f.read())
+    sync_checklist(run)         # runs started before the checklist was completed get the missing items
+    return run
 
 
 def list_all() -> list[ValidationRun]:

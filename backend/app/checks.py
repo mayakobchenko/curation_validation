@@ -156,9 +156,6 @@ def descriptor_results(run) -> dict[str, tuple[str, str]]:
             ("NO", "template text found: " + "; ".join(found)) if found else ("YES", "no template placeholders found (typos are not checked here)"))
     elif drive.get("ok") and not drive.get("error"):
         out["Data Descriptor present and uploaded"] = ("NO", "no data-descriptor_*.doc(x) file at the top of the Collab drive")
-    bucket = (run.bucket or {}).get("summary")
-    if desc and desc.get("text") and bucket is not None and not bucket.get("has_descriptor_pdf"):
-        out["Data Descriptor present and uploaded"] = ("NO", f"{desc['name']} is in the Collab drive, but no data descriptor PDF is in the bucket")
     review = run.llm_review or {}
     t3 = review.get("table3") or {}
     if t3.get("matches_dataset_content"):
@@ -177,10 +174,60 @@ def repository_results(run) -> dict[str, tuple[str, str]]:
     if s is None:
         return out
     out["Naming convention followed"] = ("YES", f"bucket {bucket.get('bucket')} exists with {s['files']} files")
-    missing = [n for n, ok in (("data descriptor PDF", s.get("has_descriptor_pdf")), ("licence file", s.get("has_license"))) if not ok]
-    out["Licence / Data Descriptor PDF uploaded"] = (("NO", "not found in the bucket: " + ", ".join(missing)) if missing
-                                                     else ("YES", "data descriptor PDF and licence file are in the bucket"))
+    out["Licence PDF uploaded"] = (("YES", "a licence file is in the bucket") if s.get("has_license")
+                                   else ("NO", "no licence file was found in the bucket"))
+    # At the validation stage the descriptor is usually only in the Collab drive (.docx); the PDF is added afterwards.
+    out["Data Descriptor PDF uploaded"] = (("YES", "the data descriptor PDF is in the bucket") if s.get("has_descriptor_pdf")
+                                           else ("NA", "not in the bucket (yet): at validation the descriptor is normally only in the Collab drive as .docx"))
     return out
+
+
+ADDITIONAL_FIELDS = {          # the "additional (check if filled in)" items of the form: properties of the dataset version
+    "Other contribution": "otherContribution", "Is new version of": "isNewVersionOf",
+    "Is alternative version of": "isAlternativeVersionOf", "Homepage": "homepage", "Support channel": "supportChannel",
+    "Release date": "releaseDate", "Funding": "funding",
+}
+
+
+def additional_results(dsv: dict) -> dict[str, tuple[str, str]]:
+    return {label: (("YES", shown(dsv[prop])) if has_value(dsv.get(prop)) else ("NA", f"'{prop}' is empty; check if it applies"))
+            for label, prop in ADDITIONAL_FIELDS.items()}
+
+
+def _from_review(run, area: str) -> Optional[tuple[str, str]]:
+    """The AI review's verdicts for one area, as a suggestion (None when there is no review or it said nothing on the area)."""
+    findings = [f for f in (run.llm_review or {}).get("findings") or [] if f.get("area") == area]
+    if not findings:
+        return None
+    bad = [f for f in findings if f.get("verdict") == "issue"]
+    if bad:
+        return "NO", "AI suggestion: " + "; ".join(f.get("item", "") for f in bad[:4])
+    if all(f.get("verdict") == "ok" for f in findings):
+        return "YES", "AI suggestion: the descriptor agrees with the KG"
+    return "NA", "AI suggestion: some points could not be checked, see the AI review"
+
+
+def _bucket_subjects(run) -> Optional[tuple[str, str]]:
+    found = (run.comparison or {}).get("bucket") or []
+    if not found:
+        return None
+    off = [f["item"] for f in found if f.get("status") != "match"]
+    return (("NO", f"{len(off)} of {len(found)} identifiers differ between bucket and KG: " + ", ".join(off[:6])) if off
+            else ("YES", f"all {len(found)} subject identifiers in the bucket are in the KG"))
+
+
+def structure_results(run) -> dict[str, tuple[str, str]]:
+    drive = run.sources.get("drive") or {}
+    if not drive.get("ok"):
+        return {}
+    names = [n.lower() for n in drive.get("files") or []]
+    have = {"data descriptor (.docx)": bool(run.descriptor),
+            "metadata draft (json)": bool(drive.get("draft")),
+            "curation request form (pdf)": any(n.endswith(".pdf") for n in names)}
+    missing = [k for k, ok in have.items() if not ok]
+    note = ("found: " + ", ".join(k for k, ok in have.items() if ok)) if not missing else "not found at the top of the Collab drive: " + ", ".join(missing)
+    note += "; Excel metadata form: " + ("yes" if any(n.endswith((".xlsx", ".xls")) for n in names) else "no (only needed if the wizard was used)")
+    return {"File storage": ("YES" if not missing else "NO", note)}
 
 
 # ------------------------------------------------------------------------------------------------- runner ------
@@ -215,7 +262,24 @@ def apply_source_checks(run) -> None:
         _apply(run.kge_metadata_checks.dataset_and_version, ds_dsv_results(dsv, snapshot.get("dataset")))
         _apply(run.kge_metadata_checks.subjects, subject_results(snapshot.get("subjects", []), snapshot.get("subjectGroups", [])))
         _apply(run.kge_metadata_checks.tissue_samples, tissue_results(snapshot.get("tissueSamples", []), snapshot.get("tissueSampleCollections", [])))
+    if dsv:
+        dataset = snapshot.get("dataset")
+        _apply(run.kge_metadata_checks.dataset_and_version, {"Dataset": (
+            ("YES", f"attached to: {shown(dataset.get('fullName') or dataset.get('lookupLabel') or dataset.get('id'))}") if dataset
+            else ("NO", "no parent dataset was found for this dataset version"))})
+        _apply(run.kge_metadata_checks.project, additional_results(dsv))
+    extra = {}
+    for label, area in (("DD check for Subject(group)s", "Subjects"), ("DD check for TS(C)", "Tissue samples")):
+        suggestion = _from_review(run, area)
+        if suggestion:
+            extra[label] = suggestion
+    _apply(run.kge_metadata_checks.subjects, {k: v for k, v in extra.items() if "Subject" in k})
+    _apply(run.kge_metadata_checks.tissue_samples, {k: v for k, v in extra.items() if "TS(C)" in k})
+    repo = _bucket_subjects(run)
+    if repo:
+        _apply(run.kge_metadata_checks.subjects, {"Repository check for Subject(group)s": repo})
     _apply(run.data_descriptor_checks.items, descriptor_results(run))
+    _apply(run.structure_checks.items, structure_results(run))
     _apply(run.file_repository_checks.items, repository_results(run))
 
 

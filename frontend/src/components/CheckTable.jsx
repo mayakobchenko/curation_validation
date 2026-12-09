@@ -15,11 +15,19 @@ export default function CheckTable({ items, onChange }) {
   }
 
   const columns = [
-    { title: 'Item', dataIndex: 'label', key: 'label', width: '18%' },
+    {
+      title: 'Item', dataIndex: 'label', key: 'label', width: '26%',
+      render: (label, row) => (
+        <div>
+          <div>{label}</div>
+          {row.description && <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', marginTop: 2 }}>{row.description}</Typography.Text>}
+        </div>
+      ),
+    },
     {
       title: 'Auto-check (suggestion)',
       key: 'auto',
-      width: '34%',
+      width: '28%',
       render: (_, row) =>
         row.auto_result ? (
           <span>
