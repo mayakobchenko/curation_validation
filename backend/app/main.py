@@ -1,5 +1,6 @@
 import os
 from fastapi import FastAPI
+from starlette.exceptions import HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
@@ -28,9 +29,28 @@ async def health():
     return {"status": "ok"}
 
 
+class SPAStaticFiles(StaticFiles):
+    """The built React app. A page address such as /validations/<id> belongs to the React router, not to a file: when
+    the browser asks for it directly (a reload, a pasted link) the app's index.html is served so the router can show
+    the page. Unknown /api and /auth addresses stay 404 so that a wrong API call is not mistaken for a page."""
+
+    async def get_response(self, path, scope):
+        try:
+            response = await super().get_response(path, scope)
+        except HTTPException as exc:
+            if exc.status_code != 404:
+                raise
+            response = None
+        if response is not None and response.status_code != 404:
+            return response
+        if path.split("/", 1)[0] in ("api", "auth") or "." in path.rsplit("/", 1)[-1]:
+            raise HTTPException(status_code=404)      # a missing API route or file (a .js, .png ...), not a page
+        return await super().get_response("index.html", scope)
+
+
 # In production the container serves the built React app directly (same
 # single-container pattern as updated-metadata-wizard), mounted last so it
 # never shadows the /api or /auth routes above.
 _STATIC_DIR = os.getenv("FRONTEND_DIST_DIR", "/usr/src/app/frontend_dist")
 if os.path.isdir(_STATIC_DIR):
-    app.mount("/", StaticFiles(directory=_STATIC_DIR, html=True), name="frontend")
+    app.mount("/", SPAStaticFiles(directory=_STATIC_DIR, html=True), name="frontend")
