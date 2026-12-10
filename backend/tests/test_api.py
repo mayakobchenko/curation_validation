@@ -1,3 +1,4 @@
+import httpx
 import time
 import json
 
@@ -214,15 +215,32 @@ def test_review_uses_the_chosen_model_and_the_key_of_its_data_class(monkeypatch)
     assert done["model"] == "red-a" and done["service"] == "Red A" and done["data_class"] == "red"
 
 
-def test_logout_clears_the_session_and_points_to_the_iam_logout(monkeypatch):
+def test_logout_clears_the_session_without_a_redirect(monkeypatch):
     monkeypatch.setattr(settings, "DEV_MODE", False)
-    monkeypatch.setattr(settings, "OIDC_CLIENT_ID", "cid")
-    monkeypatch.setattr(settings, "FRONTEND_ORIGIN", "https://app.example")
     r = login().post("/auth/logout")
-    body = r.json()
-    assert body["ok"] and "/protocol/openid-connect/logout?" in body["logout_url"]
-    assert "client_id=cid" in body["logout_url"] and "post_logout_redirect_uri=https%3A%2F%2Fapp.example" in body["logout_url"]
+    assert r.json() == {"ok": True}
     assert "cv_session=" in r.headers["set-cookie"] and "Max-Age=0" in r.headers["set-cookie"]
+
+
+def test_a_used_up_quota_is_reported_as_such(monkeypatch):
+    configure_models(monkeypatch)
+    patch_sources(monkeypatch)
+    real = llm_review.review
+
+    async def review(text, snap, cmp, bucket, transport=None, model=None):
+        return await real(text, snap, cmp, bucket, transport=httpx.MockTransport(lambda req: httpx.Response(429, json={})), model=model)
+
+    monkeypatch.setattr(llm_review, "review", review)
+    c = login()
+    run = c.post("/api/validations", json={"dataset_version_uuid": DSV}).json()
+    c.post(f"/api/validations/{run['id']}/llm-review", json={"model": "yellow-a"})
+    for _ in range(100):
+        status = c.get(f"/api/validations/{run['id']}/llm-review").json()
+        if status["status"] != "running":
+            break
+        time.sleep(0.05)
+    assert status["status"] == "error" and status["error_kind"] == "quota" and status["model"] == "yellow-a"
+    assert "Yellow A" in status["error"]
 
 
 def test_a_submitted_validation_can_be_reopened(monkeypatch):

@@ -7,7 +7,8 @@ async function request(path, options = {}) {
     ...options,
   })
   if (res.status === 401) {
-    window.location.href = '/auth/login'
+    // after a log out the page waits for the curator to log in again instead of sending the browser to the login at once
+    if (!sessionStorage.getItem('loggedOut')) window.location.href = '/auth/login'
     throw new Error('Not logged in')
   }
   if (!res.ok) {

@@ -42,13 +42,13 @@ export default function ReviewPanel({ run, onRun }) {
         onRun(await api.getRun(run.id))
         message.success('The review is ready.')
       } else if (s.status === 'error') {
-        setFailure(s.error || 'The review failed.')
+        setFailure({ message: s.error || 'The review failed.', kind: s.error_kind, model: s.model })
       }
     } catch (e) {
       if (!alive.current) return
       setBusy(false)
       setStartedAt(null)
-      setFailure(e.message)
+      setFailure({ message: e.message })
     }
   }, [run.id, onRun])
 
@@ -65,18 +65,19 @@ export default function ReviewPanel({ run, onRun }) {
     return () => clearInterval(t)
   }, [startedAt])
 
-  const start = async () => {
+  const start = async (modelId = model) => {
+    setModel(modelId)
     setBusy(true)
     setFailure(null)
     setStartedAt(Date.now())
     try {
-      await api.llmReview(run.id, model)
+      await api.llmReview(run.id, modelId)
       clearTimeout(timer.current)
       timer.current = setTimeout(poll, 2000)
     } catch (e) {
       setBusy(false)
       setStartedAt(null)
-      setFailure(e.message)
+      setFailure({ message: e.message })
     }
   }
 
@@ -115,13 +116,28 @@ export default function ReviewPanel({ run, onRun }) {
           )}
         </div>
       )}
-      <Button type="primary" loading={busy} disabled={!llm?.available || !hasText || !chosen} onClick={start}>
+      <Button type="primary" loading={busy} disabled={!llm?.available || !hasText || !chosen} onClick={() => start()}>
         {review ? 'Run the review again' : `Review with ${chosen?.label || llm?.label || 'the language model'}`}
       </Button>
       {busy && <Text type="secondary" style={{ marginLeft: 12 }}>The model is reading ({Math.floor(elapsed / 60)}:{String(elapsed % 60).padStart(2, '0')}). This can take several minutes; you can keep working on other tabs.</Text>}
 
       {failure && <Alert type="error" showIcon closable onClose={() => setFailure(null)} style={{ marginTop: 16 }}
-        message="The review did not finish" description={failure} />}
+        message={failure.kind === 'quota' ? 'The quota of this model is used up' : 'The review did not finish'}
+        description={(
+          <div>
+            <div>{failure.message}</div>
+            {failure.kind === 'quota' && (() => {
+              const failed = options.find((m) => m.id === failure.model)
+              const others = options.filter((m) => m.id !== failure.model && m.data_class === failed?.data_class)
+              return others.length > 0 && (
+                <div style={{ marginTop: 10 }}>
+                  <div style={{ marginBottom: 6 }}>Try another model approved for {failed.data_class} data:</div>
+                  {others.map((m) => <Button key={m.id} style={{ margin: '0 8px 8px 0' }} onClick={() => start(m.id)}>{m.label}</Button>)}
+                </div>
+              )
+            })()}
+          </div>
+        )} />}
 
       {review && (
         <div style={{ marginTop: 24 }}>

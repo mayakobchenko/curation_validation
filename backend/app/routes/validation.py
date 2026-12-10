@@ -197,7 +197,7 @@ def _job_view(run_id: str) -> dict:
     job = _JOBS.get(run_id)
     if not job:
         return {"status": "idle"}
-    return {k: job.get(k) for k in ("status", "error", "started_at", "finished_at", "model")}
+    return {k: job.get(k) for k in ("status", "error", "error_kind", "started_at", "finished_at", "model")}
 
 
 async def _review_job(run_id: str) -> None:
@@ -215,7 +215,7 @@ async def _review_job(run_id: str) -> None:
         job["status"] = "done"
     except llm.LLMError as exc:
         log.warning("AI review of %s failed: %s", run_id, exc)
-        job.update(status="error", error=str(exc))
+        job.update(status="error", error=str(exc), error_kind=exc.kind)
     except Exception as exc:  # noqa: BLE001 - whatever went wrong must reach the curator, not vanish in a task
         log.exception("AI review of %s failed unexpectedly", run_id)
         job.update(status="error", error=f"The review failed unexpectedly ({type(exc).__name__}: {exc}).")
