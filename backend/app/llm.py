@@ -15,7 +15,9 @@ from .config import settings
 
 
 class LLMError(Exception):
-    pass
+    def __init__(self, message: str, kind: str = ""):
+        super().__init__(message)
+        self.kind = kind          # "quota": the model's quota or rate limit is reached (the page offers another model)
 
 
 def _entries() -> list[dict]:
@@ -120,7 +122,7 @@ async def chat(system: str, user: str, transport: Optional[httpx.AsyncBaseTransp
         raise LLMError(f"The language model service did not accept the API key for {entry['label']} "
                        f"({entry['data_class']} data). Check that the key matches the model's data class.")
     if resp.status_code == 429:
-        raise LLMError("The language model service is busy or the key's quota is used up (429). Try again later.")
+        raise LLMError(f"The quota of {entry['label']} is used up or the service is busy (429).", kind="quota")
     if resp.status_code != 200:
         raise LLMError(f"The language model service answered {resp.status_code}: {resp.text[:200]}")
     data = resp.json()
