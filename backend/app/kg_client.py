@@ -334,13 +334,40 @@ async def pull_dataset_version_bundle(dsv_uuid: str, token: str,
         from_refs = not any(space[t] for t in SPECIMEN_TYPES + STATE_TYPES)
         if from_refs:
             log.info("no specimens in %s: reading them through the references of the dataset version", space_name)
-        # two rounds: what the metadata points to, then what those point to (a person's ORCID, a strain's species)
-        for _ in range(4 if from_refs else 2):
+        async def refs_round() -> None:
             ids: list[str] = []
             for inst in list(known.values()):
                 if inst:
                     ids.extend(instance_refs(inst))
             await _fetch_many(client, ids, known, token)
+
+        # two rounds: what the metadata points to, then what those point to (a person's ORCID, a strain's species)
+        for _ in range(2 if not from_refs else 3):
+            await refs_round()
+        if from_refs:
+            # The members of a subject group or a tissue sample collection point to the group, not the other way round:
+            # they are found among the instances that point to it (the inbound neighbours).
+            owners = [uid for uid, inst in known.items() if inst and any(t in ("SubjectGroup", "TissueSampleCollection") for t in _types(inst))]
+            sem = asyncio.Semaphore(CONCURRENCY)
+
+            async def members(uid: str) -> list[str]:
+                async with sem:
+                    resp = await _get(client, f"{settings.KG_API_BASE}/instances/{uid}/neighbors?stage={settings.KG_STAGE}", token)
+                if resp.status_code != 200:
+                    return []
+                found = (resp.json().get("data", {}) or {}).get("inbound", []) or []
+                return [uuid_of(f.get("id")) for f in found
+                        if any(t in (f"{TYPES}Subject", f"{TYPES}TissueSample") for t in (f.get("types") or []))]
+
+            member_ids = [m for ms in await asyncio.gather(*(members(u) for u in owners)) for m in ms]
+            await _fetch_many(client, member_ids, known, token)
+            log.info("members of %d group(s)/collection(s): %d found through their neighbours", len(owners), len(set(member_ids)))
+            for _ in range(2):
+                await refs_round()
+        for uid, inst in known.items():
+            if inst is None:
+                referenced_by = [uuid_of(o.get("@id")) for o in known.values() if o and uid in instance_refs(o)][:3]
+                log.warning("the instance %s could not be read (not found or not allowed); referenced by %s", uid, referenced_by)
 
     if from_refs:
         by_type = {t: [] for t in SPECIMEN_TYPES + STATE_TYPES}
