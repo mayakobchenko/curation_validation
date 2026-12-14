@@ -66,6 +66,7 @@ async def _fetch_kg(run: ValidationRun, token: str) -> None:
     try:
         run.kg_snapshot = await kg_client.pull_dataset_version_bundle(run.dataset_info.dataset_version_uuid, token)
     except kg_client.KGError as exc:
+        log.warning("KG fetch of %s failed (HTTP %s): %s", run.dataset_info.dataset_version_uuid, exc.status, exc)
         run.sources["kg"] = {"ok": False, "error": str(exc), "fetched_at": _now()}
         raise HTTPException(status_code=exc.status if exc.status in (401, 403, 404) else 422, detail=f"Could not pull KG data: {exc}")
     snap = run.kg_snapshot
@@ -91,6 +92,7 @@ def _compare(run: ValidationRun) -> None:
 
 async def refresh_all(run: ValidationRun, token: str) -> None:
     """Pulls the KG, the Collab drive (data descriptor, metadata draft) and the bucket, compares them and runs the checks."""
+    log.info("refreshing %s for the dataset version %s", run.id, run.dataset_info.dataset_version_uuid)
     await _fetch_kg(run, token)
     await asyncio.gather(_fetch_drive(run, token), _fetch_bucket(run, token))
     _compare(run)

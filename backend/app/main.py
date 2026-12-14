@@ -1,3 +1,4 @@
+import logging
 import os
 from fastapi import FastAPI
 from starlette.exceptions import HTTPException
@@ -7,6 +8,11 @@ from fastapi.staticfiles import StaticFiles
 from .config import settings
 from . import auth
 from .routes import validation, export_routes
+
+# The validator's own messages (what is fetched from the KG, the Collab drive, the bucket and why it failed) go to the
+# log of the pod; LOG_LEVEL=DEBUG adds every request that worked.
+logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+logging.getLogger("curation_validator").setLevel(os.getenv("LOG_LEVEL", "INFO").upper())
 
 app = FastAPI(title="EBRAINS Curation Validator")
 
