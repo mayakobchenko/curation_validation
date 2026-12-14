@@ -305,19 +305,15 @@ async def pull_dataset_version_bundle(dsv_uuid: str, token: str,
     log.info("pulling the dataset version %s from %s (stage %s)", dsv_id, settings.KG_API_BASE, settings.KG_STAGE)
     started = time.monotonic()
     async with httpx.AsyncClient(timeout=30, transport=transport) as client:
-        stage_used = settings.KG_STAGE
         dsv = await get_instance(client, dsv_id, token)
-        if not dsv and settings.KG_STAGE != "RELEASED":
-            # not in progress (anymore): a released dataset version lives in the dataset space, not in a collab space
-            dsv = await get_instance(client, dsv_id, token, stage="RELEASED")
-            if dsv:
-                stage_used = "RELEASED"
-                log.info("the dataset version %s is not in stage %s; read it from stage RELEASED", dsv_id, settings.KG_STAGE)
         if not dsv:
             log.warning("the dataset version %s was not found (stage %s)", dsv_id, settings.KG_STAGE)
             raise KGError(f"The dataset version {dsv_id} was not found in the Knowledge Graph.", 404)
-        dataset = await parent_dataset(client, dsv_id, token, stage=stage_used)
-        log.info("dataset version %s: types %s, parent dataset %s", dsv_id, _types(dsv), uuid_of(dataset.get("@id")) if dataset else "not found")
+        dataset = await parent_dataset(client, dsv_id, token)
+        meta_space = "https://core.kg.ebrains.eu/vocab/meta/space"
+        log.info("dataset version %s (space %s, stage %s): types %s, parent dataset %s (space %s)", dsv_id, dsv.get(meta_space, "?"),
+                 settings.KG_STAGE, _types(dsv), uuid_of(dataset.get("@id")) if dataset else "not found",
+                 dataset.get(meta_space, "?") if dataset else "-")
 
         space_name = f"collab-d-{dsv_id}"
         space: dict[str, list[dict]] = {}

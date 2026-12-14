@@ -74,7 +74,7 @@ def test_a_failed_kg_request_is_logged_with_the_answer_of_the_kg(caplog):
     assert "secret-token" not in text
 
 
-def test_a_curated_dataset_version_is_read_from_its_references_when_the_collab_space_is_empty():
+def test_a_dataset_version_in_the_dataset_space_is_read_in_progress_through_its_references():
     import asyncio
     import httpx
     from app import kg_client
@@ -91,10 +91,8 @@ def test_a_curated_dataset_version_is_read_from_its_references_when_the_collab_s
         if path.endswith("/neighbors"):
             return httpx.Response(200, json={"data": {"inbound": []}})
         if path.rsplit("/", 1)[-1] in inst:
-            # the released copy only: the dataset version is not "in progress" any more
-            if q.get("stage") == "RELEASED" or path.rsplit("/", 1)[-1] != dsv_id:
-                return httpx.Response(200, json={"data": inst[path.rsplit("/", 1)[-1]]})
-            return httpx.Response(404, json={})
+            assert q.get("stage") == "IN_PROGRESS"   # always the in-progress stage, wherever the instance lives
+            return httpx.Response(200, json={"data": inst[path.rsplit("/", 1)[-1]]})
         return httpx.Response(200, json={"data": []})   # the collab space is empty
 
     snap = asyncio.run(kg_client.pull_dataset_version_bundle(dsv_id, "t", transport=httpx.MockTransport(handler)))
