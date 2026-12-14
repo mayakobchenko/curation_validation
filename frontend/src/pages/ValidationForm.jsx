@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
-import { Tabs, Button, message, Spin, Input, Form } from 'antd'
+import { Tabs, Button, message, Spin, Input, Form, Alert } from 'antd'
 import { api } from '../api.js'
 import CheckTable from '../components/CheckTable.jsx'
 import SourcesPanel from '../components/SourcesPanel.jsx'
@@ -79,6 +79,7 @@ export default function ValidationForm() {
 
   if (loading || !run) return <Spin style={{ marginTop: 48 }} />
 
+  const notes = Object.entries(run.sources || {}).flatMap(([name, src]) => (src?.notes || []).map((n) => ({ name, n })))
   const items = [
     {
       key: 'sources',
@@ -244,7 +245,15 @@ export default function ValidationForm() {
       </div>
 
       <div className="card tabs-card">
-        <Tabs items={items} />
+        {(notes.length > 0 || Object.values(run.sources || {}).some((x) => x && x.ok === false)) && (
+        <Alert type="warning" showIcon style={{ margin: '12px 0' }}
+          message="Some data is missing or incomplete"
+          description={<ul style={{ margin: 0, paddingLeft: 18 }}>
+            {Object.entries(run.sources || {}).filter(([, x]) => x && x.ok === false).map(([name, x]) => <li key={`e-${name}`}><b>{name}:</b> {x.error}</li>)}
+            {notes.map((x, k) => <li key={`n-${k}`}><b>{x.name}:</b> {x.n}</li>)}
+          </ul>} />
+      )}
+      <Tabs items={items} />
       </div>
     </>
   )

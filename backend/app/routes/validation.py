@@ -60,7 +60,9 @@ async def _fetch_bucket(run: ValidationRun, token: str) -> None:
     result = await bucket_client.fetch_bucket(token, run.dataset_info.dataset_version_uuid)
     run.bucket = result
     run.sources["bucket"] = {"ok": result["error"] is None, "error": result["error"], "code": result["code"], "fetched_at": _now(),
-                             "bucket": result["bucket"], "files": (result["summary"] or {}).get("files")}
+                             "bucket": result["bucket"], "files": (result["summary"] or {}).get("files"),
+                             "notes": (["The bucket is big: only the first part of the file list was read, so file counts and the checks on file names are partial."]
+                                       if (result["summary"] or {}).get("truncated") else [])}
 
 
 async def _fetch_kg(run: ValidationRun, token: str) -> None:
@@ -79,7 +81,7 @@ async def _fetch_kg(run: ValidationRun, token: str) -> None:
     run.sources["kg"] = {"ok": True, "error": None, "fetched_at": _now(), "space": snap["space"],
                          "subjects": len(snap["subjects"]), "subject_groups": len(snap["subjectGroups"]),
                          "tissue_samples": len(snap["tissueSamples"]), "tissue_sample_collections": len(snap["tissueSampleCollections"]),
-                         "people": len(snap["people"])}
+                         "people": len(snap["people"]), "notes": snap.get("notes", [])}
 
 
 def _compare(run: ValidationRun) -> None:
