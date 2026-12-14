@@ -79,16 +79,22 @@ def test_a_dataset_version_in_the_dataset_space_is_read_in_progress_through_its_
     import httpx
     from app import kg_client
     P, T, I = kg_client.PROPS, kg_client.TYPES, kg_client.KG_PREFIX
+    coll_id, smp_id = "33333333-3333-3333-3333-333333333333", "44444444-4444-4444-4444-444444444444"
     dsv_id, sub_id, st_id = "ea63e8b5-5339-4f6d-8fa4-6b06393f8d01", "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"
     inst = {
         dsv_id: {"@id": I + dsv_id, "@type": [T + "DatasetVersion"], P + "fullName": "D", P + "studiedSpecimen": [{"@id": I + sub_id}]},
         sub_id: {"@id": I + sub_id, "@type": [T + "Subject"], P + "internalIdentifier": "S1", P + "studiedState": [{"@id": I + st_id}]},
         st_id: {"@id": I + st_id, "@type": [T + "SubjectState"], P + "lookupLabel": "S1 state"},
     }
+    inst[dsv_id][P + "studiedSpecimen"].append({"@id": I + coll_id})
+    inst[coll_id] = {"@id": I + coll_id, "@type": [T + "TissueSampleCollection"], P + "lookupLabel": "C1"}
+    inst[smp_id] = {"@id": I + smp_id, "@type": [T + "TissueSample"], P + "internalIdentifier": "T1", P + "isPartOf": {"@id": I + coll_id}}
 
     def handler(request):
         path, q = request.url.path, dict(request.url.params)
         if path.endswith("/neighbors"):
+            if coll_id in path:   # the sample points to its collection
+                return httpx.Response(200, json={"data": {"inbound": [{"id": I + smp_id, "types": [T + "TissueSample"]}]}})
             return httpx.Response(200, json={"data": {"inbound": []}})
         if path.rsplit("/", 1)[-1] in inst:
             assert q.get("stage") == "IN_PROGRESS"   # always the in-progress stage, wherever the instance lives
@@ -100,3 +106,4 @@ def test_a_dataset_version_in_the_dataset_space_is_read_in_progress_through_its_
     assert [s["internalIdentifier"] for s in snap["subjects"]] == ["S1"]
     assert len(snap["subjects"][0]["states"]) == 1
     assert "references" in snap["space"]
+    assert [s["internalIdentifier"] for s in snap["tissueSamples"]] == ["T1"]   # a member found through the neighbours of its collection
