@@ -6,7 +6,9 @@ identifiers its folders and file names carry, so they can be compared with the m
 """
 from __future__ import annotations
 
+import logging
 import re
+import time
 from typing import Optional
 from urllib.parse import quote
 
@@ -15,7 +17,11 @@ import httpx
 from .config import settings
 
 MAX_OBJECTS = 20000
+LIST_BUDGET = 35   # seconds: a bigger bucket is listed only in part (reported as truncated)
 ID_IN_NAME = re.compile(r"(?<![A-Za-z0-9])(sub|subj|subject|sample|sam|spec|specimen)[-_]([A-Za-z0-9]+)", re.IGNORECASE)
+
+
+log = logging.getLogger("curation_validator.bucket")
 
 
 class BucketError(Exception):
@@ -33,7 +39,9 @@ async def list_objects(token: str, bucket: str, max_objects: int = MAX_OBJECTS,
     objects: list[dict] = []
     marker = ""
     truncated = False
-    async with httpx.AsyncClient(timeout=60, transport=transport) as client:
+    started = time.monotonic()
+    pages = 0
+    async with httpx.AsyncClient(timeout=30, transport=transport) as client:
         while True:
             url = f"{settings.DATA_PROXY_BASE}/buckets/{quote(bucket)}?limit=0"
             if marker:
@@ -41,7 +49,8 @@ async def list_objects(token: str, bucket: str, max_objects: int = MAX_OBJECTS,
             try:
                 resp = await client.get(url, headers={"Authorization": f"Bearer {token}", "accept": "application/json"})
             except httpx.HTTPError as exc:
-                raise BucketError(f"The Data Proxy could not be reached ({exc}).", "BUCKET_UNREACHABLE")
+                log.warning("bucket %s: the Data Proxy could not be reached: %s: %s", bucket, type(exc).__name__, exc)
+                raise BucketError(f"The Data Proxy could not be reached ({type(exc).__name__}: {exc}).", "BUCKET_UNREACHABLE")
             if resp.status_code in (401, 403):
                 raise BucketError(f"Your account may not list the bucket {bucket}.", "NO_BUCKET_ACCESS")
             if resp.status_code == 404:
@@ -49,6 +58,8 @@ async def list_objects(token: str, bucket: str, max_objects: int = MAX_OBJECTS,
             if resp.status_code != 200:
                 raise BucketError(f"The Data Proxy answered {resp.status_code} for the bucket {bucket}.")
             page = resp.json().get("objects", []) or []
+            pages += 1
+            log.debug("bucket %s: page %d with %d objects after %.1f s", bucket, pages, len(page), time.monotonic() - started)
             if not page:
                 break
             for o in page:
@@ -57,6 +68,11 @@ async def list_objects(token: str, bucket: str, max_objects: int = MAX_OBJECTS,
             if len(objects) >= max_objects:
                 truncated = True
                 break
+            if time.monotonic() - started > LIST_BUDGET:
+                truncated = True
+                log.warning("bucket %s: listing stopped after %.0f s with %d objects (the bucket is big)", bucket, time.monotonic() - started, len(objects))
+                break
+    log.info("bucket %s: %d objects in %d page(s), %.1f s%s", bucket, len(objects), pages, time.monotonic() - started, " (truncated)" if truncated else "")
     return objects, truncated
 
 

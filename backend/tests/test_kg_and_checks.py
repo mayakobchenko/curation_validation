@@ -107,3 +107,26 @@ def test_a_dataset_version_in_the_dataset_space_is_read_in_progress_through_its_
     assert len(snap["subjects"][0]["states"]) == 1
     assert "references" in snap["space"]
     assert [s["internalIdentifier"] for s in snap["tissueSamples"]] == ["T1"]   # a member found through the neighbours of its collection
+
+
+def test_the_pull_tells_the_curator_what_is_missing():
+    # the same fake KG as above: no collab space, one unreadable reference, a collection without members
+    import asyncio
+    import httpx
+    from app import kg_client
+    P, T, I = kg_client.PROPS, kg_client.TYPES, kg_client.KG_PREFIX
+    dsv_id, coll_id, gone = "ea63e8b5-5339-4f6d-8fa4-6b06393f8d01", "33333333-3333-3333-3333-333333333333", "99999999-9999-9999-9999-999999999999"
+    inst = {dsv_id: {"@id": I + dsv_id, "@type": [T + "DatasetVersion"], P + "fullName": "D", P + "studiedSpecimen": [{"@id": I + coll_id}, {"@id": I + gone}]},
+            coll_id: {"@id": I + coll_id, "@type": [T + "TissueSampleCollection"], P + "lookupLabel": "C1"}}
+
+    def handler(request):
+        last = request.url.path.rsplit("/", 1)[-1]
+        if request.url.path.endswith("/neighbors"):
+            return httpx.Response(200, json={"data": {"inbound": []}})
+        if last in inst:
+            return httpx.Response(200, json={"data": inst[last]})
+        return httpx.Response(404, json={}) if last == gone else httpx.Response(200, json={"data": []})
+
+    snap = asyncio.run(kg_client.pull_dataset_version_bundle(dsv_id, "t", transport=httpx.MockTransport(handler)))
+    text = " ".join(snap["notes"])
+    assert "collab space of this dataset is empty" in text and gone in text and "No subjects or tissue samples" in text

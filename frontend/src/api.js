@@ -1,11 +1,17 @@
 const BASE = ''
 
 async function request(path, options = {}) {
-  const res = await fetch(`${BASE}${path}`, {
-    credentials: 'include',
-    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
-    ...options,
-  })
+  let res
+  try {
+    res = await fetch(`${BASE}${path}`, {
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+      ...options,
+    })
+  } catch (e) {
+    // the browser got no answer at all: the connection was cut (a timeout on the way) or the server is restarting
+    throw new Error('The server did not answer (the connection was cut, probably a timeout). The validation may still have been created: look at the list of validation runs. If it is not there, try again and ask for the pod log.')
+  }
   if (res.status === 401) {
     // after a log out the page waits for the curator to log in again instead of sending the browser to the login at once
     if (!sessionStorage.getItem('loggedOut')) window.location.href = '/auth/login'

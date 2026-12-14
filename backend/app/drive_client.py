@@ -8,6 +8,8 @@ The library of a dataset has the name of its Collab, d-<dataset version UUID>. T
 """
 from __future__ import annotations
 
+import logging
+
 import re
 from typing import Optional
 
@@ -136,5 +138,6 @@ async def fetch_drive_sources(ebrains_token: str, dsv_uuid: str,
                 if data is not None:
                     out["draft"] = {"name": DRAFT_FILE, "text": data.decode("utf-8", errors="replace")}
     except DriveError as exc:
+        logging.getLogger("curation_validator.drive").warning("drive %s: %s (%s)", name, exc, exc.code)
         out["error"], out["code"] = str(exc), exc.code
     return out

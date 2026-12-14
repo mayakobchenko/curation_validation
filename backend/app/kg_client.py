@@ -331,7 +331,10 @@ async def pull_dataset_version_bundle(dsv_uuid: str, token: str,
 
         # No specimens in the collab space (the dataset is curated and lives in the dataset space): the specimens are
         # the ones the dataset version points to, found through its references (specimen, then state, then what they point to).
+        notes: list[str] = []
         from_refs = not any(space[t] for t in SPECIMEN_TYPES + STATE_TYPES)
+        if from_refs:
+            notes.append(f"The collab space of this dataset is empty. The subjects and tissue samples were read through the references of the dataset version.")
         if from_refs:
             log.info("no specimens in %s: reading them through the references of the dataset version", space_name)
         async def refs_round() -> None:
@@ -362,12 +365,15 @@ async def pull_dataset_version_bundle(dsv_uuid: str, token: str,
             member_ids = [m for ms in await asyncio.gather(*(members(u) for u in owners)) for m in ms]
             await _fetch_many(client, member_ids, known, token)
             log.info("members of %d group(s)/collection(s): %d found through their neighbours", len(owners), len(set(member_ids)))
+            if owners and not member_ids:
+                notes.append(f"No subjects or tissue samples were found for the {len(owners)} subject group(s) or collection(s). If they have members, those are not linked to them in the Knowledge Graph.")
             for _ in range(2):
                 await refs_round()
         for uid, inst in known.items():
             if inst is None:
                 referenced_by = [uuid_of(o.get("@id")) for o in known.values() if o and uid in instance_refs(o)][:3]
                 log.warning("the instance %s could not be read (not found or not allowed); referenced by %s", uid, referenced_by)
+                notes.append(f"An instance that the metadata refers to could not be read (not found, or you may not read it) and was left out: {uid}, referenced by {', '.join(referenced_by) or 'unknown'}.")
 
     if from_refs:
         by_type = {t: [] for t in SPECIMEN_TYPES + STATE_TYPES}
@@ -380,6 +386,7 @@ async def pull_dataset_version_bundle(dsv_uuid: str, token: str,
     log.info("pulled %d instances for %s in %.1f s (%d of the referenced ones could not be read)", len(known), dsv_id,
              time.monotonic() - started, sum(1 for v in known.values() if v is None))
     snap = build_snapshot(dsv_id, dsv, dataset, space, known)
+    snap["notes"] = notes
     if from_refs:
         snap["space"] = f"{dsv.get('https://core.kg.ebrains.eu/vocab/meta/space') or 'dataset space'} (through references)"
     return snap
