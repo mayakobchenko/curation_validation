@@ -41,7 +41,7 @@ async def list_objects(token: str, bucket: str, max_objects: int = MAX_OBJECTS,
     truncated = False
     started = time.monotonic()
     pages = 0
-    async with httpx.AsyncClient(timeout=httpx.Timeout(15.0, connect=10.0), transport=transport) as client:
+    async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=10.0), transport=transport) as client:
         while True:
             url = f"{settings.DATA_PROXY_BASE}/buckets/{quote(bucket)}?limit=1000"
             if marker:
@@ -50,7 +50,9 @@ async def list_objects(token: str, bucket: str, max_objects: int = MAX_OBJECTS,
                 resp = await client.get(url, headers={"Authorization": f"Bearer {token}", "accept": "application/json"})
             except httpx.HTTPError as exc:
                 log.warning("bucket %s: the Data Proxy could not be reached: %s: %s", bucket, type(exc).__name__, exc)
-                raise BucketError(f"The Data Proxy could not be reached ({type(exc).__name__}: {exc}).", "BUCKET_UNREACHABLE")
+                what = ("did not answer in time (the listing of this bucket is slow)" if isinstance(exc, httpx.TimeoutException)
+                        else f"could not be reached ({type(exc).__name__}: {exc})")
+                raise BucketError(f"The Data Proxy {what}.", "BUCKET_UNREACHABLE")
             if resp.status_code in (401, 403):
                 raise BucketError(f"Your account may not list the bucket {bucket}.", "NO_BUCKET_ACCESS")
             if resp.status_code == 404:
