@@ -206,3 +206,25 @@ def test_review_explains_an_empty_answer_at_the_output_limit(monkeypatch):
         asyncio.run(llm_review.review("text", snapshot(), None, None, transport=llm_transport("", finish="length")))
     with pytest.raises(llm.LLMError, match="stopped with 'stop'.*Sorry, I cannot"):
         asyncio.run(llm_review.review("text", snapshot(), None, None, transport=llm_transport("Sorry, I cannot do that.")))
+
+
+def test_a_slow_or_broken_source_is_reported_and_does_not_stop_the_validation(monkeypatch):
+    import asyncio
+    from app.routes import validation
+    from app.models import new_validation_run
+
+    monkeypatch.setattr(validation, "SOURCE_TIMEOUT", 0.05)
+    run = new_validation_run("ea63e8b5-5339-4f6d-8fa4-6b06393f8d01")
+
+    async def slow():
+        await asyncio.sleep(1)
+
+    async def broken():
+        raise RuntimeError("boom")
+
+    async def both():
+        await asyncio.gather(validation._timed("drive", run, slow()), validation._timed("bucket", run, broken()))
+
+    asyncio.run(both())
+    assert run.sources["drive"]["code"] == "TIMEOUT" and "did not answer" in run.sources["drive"]["error"]
+    assert run.sources["bucket"]["code"] == "ERROR" and "boom" in run.sources["bucket"]["error"]

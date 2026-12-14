@@ -9,10 +9,12 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 export default function NewValidation() {
   const [form] = Form.useForm()
   const [loading, setLoading] = useState(false)
+  const [error, setError] = useState(null)
   const navigate = useNavigate()
 
   const onFinish = async (values) => {
     setLoading(true)
+    setError(null)
     try {
       const run = await api.startRun({
         dataset_version_uuid: values.dataset_version_uuid.trim(),
@@ -21,7 +23,7 @@ export default function NewValidation() {
       message.success('Fetched the dataset version from the Knowledge Graph, the Collab drive and the bucket.')
       navigate(`/validations/${run.id}`)
     } catch (e) {
-      message.error(e.message)
+      setError({ text: e.message, at: new Date().toLocaleTimeString(), uuid: values.dataset_version_uuid.trim() })
     } finally {
       setLoading(false)
     }
@@ -55,6 +57,11 @@ export default function NewValidation() {
             <Button type="primary" size="large" htmlType="submit" loading={loading}>
               Fetch data &amp; start validation
             </Button>
+            {error && (
+              <Alert style={{ marginTop: 16 }} type="error" showIcon closable onClose={() => setError(null)}
+                message="The data could not be fetched"
+                description={<>{error.text}<div style={{ marginTop: 6, opacity: 0.75, fontSize: 12 }}>{error.at} · dataset version {error.uuid}. This message stays until you close it or try again.</div></>} />
+            )}
             {loading && (
               <Alert style={{ marginTop: 16 }} type="info" showIcon
                 message="Fetching from the Knowledge Graph, the Collab drive and the bucket"

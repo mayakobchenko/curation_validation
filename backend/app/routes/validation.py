@@ -1,4 +1,5 @@
 import asyncio
+import time
 import logging
 import re
 from datetime import date, datetime, timezone
@@ -90,13 +91,37 @@ def _compare(run: ValidationRun) -> None:
     run.comparison = result
 
 
+SOURCE_TIMEOUT = 50   # seconds: a source that is slower is reported as an error, it does not stop the whole validation
+
+
+async def _timed(name: str, run: ValidationRun, coro) -> None:
+    """One source (Collab drive, bucket): timed, logged and never fatal for the whole validation."""
+    started = time.monotonic()
+    log.info("%s: fetching for %s", name, run.dataset_info.dataset_version_uuid)
+    try:
+        await asyncio.wait_for(coro, SOURCE_TIMEOUT)
+        log.info("%s: done in %.1f s (%s)", name, time.monotonic() - started, run.sources.get(name, {}))
+    except asyncio.TimeoutError:
+        log.warning("%s: no answer after %d s", name, SOURCE_TIMEOUT)
+        run.sources[name] = {"ok": False, "error": f"The {name} did not answer within {SOURCE_TIMEOUT} seconds.", "code": "TIMEOUT", "fetched_at": _now()}
+    except Exception as exc:  # noqa: BLE001 - one broken source must not hide the others
+        log.exception("%s: failed unexpectedly", name)
+        run.sources[name] = {"ok": False, "error": f"The {name} could not be read: {type(exc).__name__}: {exc}", "code": "ERROR", "fetched_at": _now()}
+
+
 async def refresh_all(run: ValidationRun, token: str) -> None:
     """Pulls the KG, the Collab drive (data descriptor, metadata draft) and the bucket, compares them and runs the checks."""
     log.info("refreshing %s for the dataset version %s", run.id, run.dataset_info.dataset_version_uuid)
+    started = time.monotonic()
     await _fetch_kg(run, token)
-    await asyncio.gather(_fetch_drive(run, token), _fetch_bucket(run, token))
-    _compare(run)
-    await checks.run_mechanical_checks(run)
+    await asyncio.gather(_timed("drive", run, _fetch_drive(run, token)), _timed("bucket", run, _fetch_bucket(run, token)))
+    try:
+        _compare(run)
+        await checks.run_mechanical_checks(run)
+    except Exception as exc:  # noqa: BLE001
+        log.exception("comparison or checks of %s failed", run.id)
+        raise HTTPException(status_code=500, detail=f"The data was fetched but the comparison or the checks failed: {type(exc).__name__}: {exc}")
+    log.info("refresh of %s finished in %.1f s", run.id, time.monotonic() - started)
 
 
 @router.get("")
