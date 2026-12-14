@@ -72,3 +72,33 @@ def test_a_failed_kg_request_is_logged_with_the_answer_of_the_kg(caplog):
     text = caplog.text
     assert "403" in text and "no read access" in text and "ea63e8b5-5339-4f6d-8fa4-6b06393f8d01" in text
     assert "secret-token" not in text
+
+
+def test_a_curated_dataset_version_is_read_from_its_references_when_the_collab_space_is_empty():
+    import asyncio
+    import httpx
+    from app import kg_client
+    P, T, I = kg_client.PROPS, kg_client.TYPES, kg_client.KG_PREFIX
+    dsv_id, sub_id, st_id = "ea63e8b5-5339-4f6d-8fa4-6b06393f8d01", "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"
+    inst = {
+        dsv_id: {"@id": I + dsv_id, "@type": [T + "DatasetVersion"], P + "fullName": "D", P + "studiedSpecimen": [{"@id": I + sub_id}]},
+        sub_id: {"@id": I + sub_id, "@type": [T + "Subject"], P + "internalIdentifier": "S1", P + "studiedState": [{"@id": I + st_id}]},
+        st_id: {"@id": I + st_id, "@type": [T + "SubjectState"], P + "lookupLabel": "S1 state"},
+    }
+
+    def handler(request):
+        path, q = request.url.path, dict(request.url.params)
+        if path.endswith("/neighbors"):
+            return httpx.Response(200, json={"data": {"inbound": []}})
+        if path.rsplit("/", 1)[-1] in inst:
+            # the released copy only: the dataset version is not "in progress" any more
+            if q.get("stage") == "RELEASED" or path.rsplit("/", 1)[-1] != dsv_id:
+                return httpx.Response(200, json={"data": inst[path.rsplit("/", 1)[-1]]})
+            return httpx.Response(404, json={})
+        return httpx.Response(200, json={"data": []})   # the collab space is empty
+
+    snap = asyncio.run(kg_client.pull_dataset_version_bundle(dsv_id, "t", transport=httpx.MockTransport(handler)))
+    assert snap["datasetVersion"]["fullName"] == "D"
+    assert [s["internalIdentifier"] for s in snap["subjects"]] == ["S1"]
+    assert len(snap["subjects"][0]["states"]) == 1
+    assert "references" in snap["space"]

@@ -133,8 +133,8 @@ def _check(resp: httpx.Response, what: str) -> None:
         raise KGError(f"The Knowledge Graph answered {resp.status_code} for {what}: {_snippet(resp, 200)}", 502)
 
 
-async def get_instance(client: httpx.AsyncClient, instance_id: str, token: str) -> Optional[dict]:
-    resp = await _get(client, f"{settings.KG_API_BASE}/instances/{instance_id}?stage={settings.KG_STAGE}", token)
+async def get_instance(client: httpx.AsyncClient, instance_id: str, token: str, stage: Optional[str] = None) -> Optional[dict]:
+    resp = await _get(client, f"{settings.KG_API_BASE}/instances/{instance_id}?stage={stage or settings.KG_STAGE}", token)
     if resp.status_code == 404:
         return None
     _check(resp, instance_id)
@@ -156,16 +156,16 @@ async def list_space(client: httpx.AsyncClient, space: str, type_name: str, toke
     return out
 
 
-async def parent_dataset(client: httpx.AsyncClient, dsv_id: str, token: str) -> Optional[dict]:
+async def parent_dataset(client: httpx.AsyncClient, dsv_id: str, token: str, stage: Optional[str] = None) -> Optional[dict]:
     """The Dataset that points to this dataset version (hasVersion), found through the neighbours of the version."""
-    resp = await _get(client, f"{settings.KG_API_BASE}/instances/{dsv_id}/neighbors?stage={settings.KG_STAGE}", token)
+    resp = await _get(client, f"{settings.KG_API_BASE}/instances/{dsv_id}/neighbors?stage={stage or settings.KG_STAGE}", token)
     if resp.status_code != 200:
         log.warning("the neighbours of %s could not be read (HTTP %d): the parent dataset is left out", dsv_id, resp.status_code)
         return None
     data = resp.json().get("data", {}) or {}
     for found in data.get("inbound", []) or []:
         if f"{TYPES}Dataset" in (found.get("types") or []):
-            return await get_instance(client, uuid_of(found.get("id")), token)
+            return await get_instance(client, uuid_of(found.get("id")), token, stage=stage)
     return None
 
 
@@ -305,11 +305,18 @@ async def pull_dataset_version_bundle(dsv_uuid: str, token: str,
     log.info("pulling the dataset version %s from %s (stage %s)", dsv_id, settings.KG_API_BASE, settings.KG_STAGE)
     started = time.monotonic()
     async with httpx.AsyncClient(timeout=30, transport=transport) as client:
+        stage_used = settings.KG_STAGE
         dsv = await get_instance(client, dsv_id, token)
+        if not dsv and settings.KG_STAGE != "RELEASED":
+            # not in progress (anymore): a released dataset version lives in the dataset space, not in a collab space
+            dsv = await get_instance(client, dsv_id, token, stage="RELEASED")
+            if dsv:
+                stage_used = "RELEASED"
+                log.info("the dataset version %s is not in stage %s; read it from stage RELEASED", dsv_id, settings.KG_STAGE)
         if not dsv:
             log.warning("the dataset version %s was not found (stage %s)", dsv_id, settings.KG_STAGE)
             raise KGError(f"The dataset version {dsv_id} was not found in the Knowledge Graph.", 404)
-        dataset = await parent_dataset(client, dsv_id, token)
+        dataset = await parent_dataset(client, dsv_id, token, stage=stage_used)
         log.info("dataset version %s: types %s, parent dataset %s", dsv_id, _types(dsv), uuid_of(dataset.get("@id")) if dataset else "not found")
 
         space_name = f"collab-d-{dsv_id}"
@@ -326,14 +333,30 @@ async def pull_dataset_version_bundle(dsv_uuid: str, token: str,
         if dataset:
             known[uuid_of(dataset.get("@id"))] = dataset
 
+        # No specimens in the collab space (the dataset is curated and lives in the dataset space): the specimens are
+        # the ones the dataset version points to, found through its references (specimen, then state, then what they point to).
+        from_refs = not any(space[t] for t in SPECIMEN_TYPES + STATE_TYPES)
+        if from_refs:
+            log.info("no specimens in %s: reading them through the references of the dataset version", space_name)
         # two rounds: what the metadata points to, then what those point to (a person's ORCID, a strain's species)
-        for _ in range(2):
+        for _ in range(4 if from_refs else 2):
             ids: list[str] = []
             for inst in list(known.values()):
                 if inst:
                     ids.extend(instance_refs(inst))
             await _fetch_many(client, ids, known, token)
 
+    if from_refs:
+        by_type = {t: [] for t in SPECIMEN_TYPES + STATE_TYPES}
+        for inst in known.values():
+            for t in _types(inst or {}):
+                if t in by_type:
+                    by_type[t].append(inst)
+        space = by_type
+        log.info("specimens found through references: %s", {k: len(v) for k, v in space.items() if v} or "none")
     log.info("pulled %d instances for %s in %.1f s (%d of the referenced ones could not be read)", len(known), dsv_id,
              time.monotonic() - started, sum(1 for v in known.values() if v is None))
-    return build_snapshot(dsv_id, dsv, dataset, space, known)
+    snap = build_snapshot(dsv_id, dsv, dataset, space, known)
+    if from_refs:
+        snap["space"] = f"{dsv.get('https://core.kg.ebrains.eu/vocab/meta/space') or 'dataset space'} (through references)"
+    return snap
