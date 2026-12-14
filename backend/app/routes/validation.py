@@ -93,19 +93,23 @@ def _compare(run: ValidationRun) -> None:
     run.comparison = result
 
 
-SOURCE_TIMEOUT = 50   # seconds: a source that is slower is reported as an error, it does not stop the whole validation
+SOURCE_TIMEOUT = 30   # seconds: a source that is slower is reported as an error, it does not stop the whole validation
+REFRESH_BUDGET = 40   # seconds for the whole fetch: the proxy in front of the app cuts a request at about 50 s, so we answer before that
 
 
-async def _timed(name: str, run: ValidationRun, coro) -> None:
+async def _timed(name: str, run: ValidationRun, coro, started_at: Optional[float] = None) -> None:
     """One source (Collab drive, bucket): timed, logged and never fatal for the whole validation."""
     started = time.monotonic()
-    log.info("%s: fetching for %s", name, run.dataset_info.dataset_version_uuid)
+    limit = SOURCE_TIMEOUT
+    if started_at is not None:   # what is left of the whole budget after the KG pull, but never less than a few seconds
+        limit = min(SOURCE_TIMEOUT, max(3.0, REFRESH_BUDGET - (started - started_at)))
+    log.info("%s: fetching for %s (at most %.0f s)", name, run.dataset_info.dataset_version_uuid, limit)
     try:
-        await asyncio.wait_for(coro, SOURCE_TIMEOUT)
+        await asyncio.wait_for(coro, limit)
         log.info("%s: done in %.1f s (%s)", name, time.monotonic() - started, run.sources.get(name, {}))
     except asyncio.TimeoutError:
-        log.warning("%s: no answer after %d s", name, SOURCE_TIMEOUT)
-        run.sources[name] = {"ok": False, "error": f"The {name} did not answer within {SOURCE_TIMEOUT} seconds.", "code": "TIMEOUT", "fetched_at": _now()}
+        log.warning("%s: no answer after %.0f s", name, limit)
+        run.sources[name] = {"ok": False, "error": f"The {name} did not answer within {limit:.0f} seconds.", "code": "TIMEOUT", "fetched_at": _now()}
     except Exception as exc:  # noqa: BLE001 - one broken source must not hide the others
         log.exception("%s: failed unexpectedly", name)
         run.sources[name] = {"ok": False, "error": f"The {name} could not be read: {type(exc).__name__}: {exc}", "code": "ERROR", "fetched_at": _now()}
@@ -116,7 +120,7 @@ async def refresh_all(run: ValidationRun, token: str) -> None:
     log.info("refreshing %s for the dataset version %s", run.id, run.dataset_info.dataset_version_uuid)
     started = time.monotonic()
     await _fetch_kg(run, token)
-    await asyncio.gather(_timed("drive", run, _fetch_drive(run, token)), _timed("bucket", run, _fetch_bucket(run, token)))
+    await asyncio.gather(_timed("drive", run, _fetch_drive(run, token), started), _timed("bucket", run, _fetch_bucket(run, token), started))
     try:
         _compare(run)
         await checks.run_mechanical_checks(run)

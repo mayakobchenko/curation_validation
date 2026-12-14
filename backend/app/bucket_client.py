@@ -17,7 +17,7 @@ import httpx
 from .config import settings
 
 MAX_OBJECTS = 20000
-LIST_BUDGET = 35   # seconds: a bigger bucket is listed only in part (reported as truncated)
+LIST_BUDGET = 20   # seconds: a bigger bucket is listed only in part (reported as truncated)
 ID_IN_NAME = re.compile(r"(?<![A-Za-z0-9])(sub|subj|subject|sample|sam|spec|specimen)[-_]([A-Za-z0-9]+)", re.IGNORECASE)
 
 
@@ -41,9 +41,9 @@ async def list_objects(token: str, bucket: str, max_objects: int = MAX_OBJECTS,
     truncated = False
     started = time.monotonic()
     pages = 0
-    async with httpx.AsyncClient(timeout=30, transport=transport) as client:
+    async with httpx.AsyncClient(timeout=httpx.Timeout(15.0, connect=10.0), transport=transport) as client:
         while True:
-            url = f"{settings.DATA_PROXY_BASE}/buckets/{quote(bucket)}?limit=0"
+            url = f"{settings.DATA_PROXY_BASE}/buckets/{quote(bucket)}?limit=1000"
             if marker:
                 url += f"&marker={quote(marker)}"
             try:
@@ -59,7 +59,7 @@ async def list_objects(token: str, bucket: str, max_objects: int = MAX_OBJECTS,
                 raise BucketError(f"The Data Proxy answered {resp.status_code} for the bucket {bucket}.")
             page = resp.json().get("objects", []) or []
             pages += 1
-            log.debug("bucket %s: page %d with %d objects after %.1f s", bucket, pages, len(page), time.monotonic() - started)
+            log.info("bucket %s: page %d with %d objects after %.1f s", bucket, pages, len(page), time.monotonic() - started)
             if not page:
                 break
             for o in page:
