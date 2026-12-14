@@ -14,6 +14,8 @@ metadata draft and the language model read.
 from __future__ import annotations
 
 import asyncio
+import logging
+import time
 from typing import Any, Optional
 
 import httpx
@@ -30,6 +32,21 @@ STATE_TYPES = ["SubjectState", "SubjectGroupState", "TissueSampleState", "Tissue
 # How many instances are read to name what the metadata points to, and how many requests run at the same time.
 MAX_REFERENCED = 800
 CONCURRENCY = 8
+
+
+log = logging.getLogger("curation_validator.kg")
+
+
+def _where(url: str) -> str:
+    """The address of a KG request for the log: path and query, never the token."""
+    return url.split("/v3", 1)[-1] if "/v3" in url else url
+
+
+def _snippet(resp: httpx.Response, n: int = 300) -> str:
+    try:
+        return resp.text[:n].replace("\n", " ")
+    except Exception:  # noqa: BLE001
+        return ""
 
 
 class KGError(Exception):
@@ -84,13 +101,22 @@ def instance_refs(inst: dict) -> list[str]:
 async def _get(client: httpx.AsyncClient, url: str, token: str, tries: int = 3) -> httpx.Response:
     last = ""
     for attempt in range(1, tries + 1):
+        started = time.monotonic()
         try:
             resp = await client.get(url, headers={"Authorization": f"Bearer {token}", "accept": "application/json"})
+            ms = int((time.monotonic() - started) * 1000)
             if resp.status_code < 500:
+                if resp.status_code == 200:
+                    log.debug("KG GET %s -> 200 in %d ms", _where(url), ms)
+                else:
+                    log.warning("KG GET %s -> %d in %d ms: %s", _where(url), resp.status_code, ms, _snippet(resp))
                 return resp
-            last = f"HTTP {resp.status_code}"
+            last = f"HTTP {resp.status_code}: {_snippet(resp, 200)}"
+            log.warning("KG GET %s -> %d in %d ms (try %d of %d): %s", _where(url), resp.status_code, ms, attempt, tries, _snippet(resp))
         except httpx.HTTPError as exc:
-            last = str(exc)
+            last = f"{type(exc).__name__}: {exc}"
+            log.warning("KG GET %s failed after %d ms (try %d of %d): %s: %s", _where(url),
+                        int((time.monotonic() - started) * 1000), attempt, tries, type(exc).__name__, exc)
         if attempt < tries:
             await asyncio.sleep(attempt)
     raise KGError(f"The Knowledge Graph could not be reached ({last}).", 502)
@@ -104,7 +130,7 @@ def _check(resp: httpx.Response, what: str) -> None:
     if resp.status_code == 404:
         raise KGError(f"{what} was not found in the Knowledge Graph.", 404)
     if resp.status_code != 200:
-        raise KGError(f"The Knowledge Graph answered {resp.status_code} for {what}.", 502)
+        raise KGError(f"The Knowledge Graph answered {resp.status_code} for {what}: {_snippet(resp, 200)}", 502)
 
 
 async def get_instance(client: httpx.AsyncClient, instance_id: str, token: str) -> Optional[dict]:
@@ -134,6 +160,7 @@ async def parent_dataset(client: httpx.AsyncClient, dsv_id: str, token: str) -> 
     """The Dataset that points to this dataset version (hasVersion), found through the neighbours of the version."""
     resp = await _get(client, f"{settings.KG_API_BASE}/instances/{dsv_id}/neighbors?stage={settings.KG_STAGE}", token)
     if resp.status_code != 200:
+        log.warning("the neighbours of %s could not be read (HTTP %d): the parent dataset is left out", dsv_id, resp.status_code)
         return None
     data = resp.json().get("data", {}) or {}
     for found in data.get("inbound", []) or []:
@@ -275,16 +302,21 @@ async def pull_dataset_version_bundle(dsv_uuid: str, token: str,
                                       transport: Optional[httpx.AsyncBaseTransport] = None) -> dict[str, Any]:
     """Everything the KG holds for this dataset version and its collab space, as a plain snapshot."""
     dsv_id = dsv_uuid.strip().lower()
+    log.info("pulling the dataset version %s from %s (stage %s)", dsv_id, settings.KG_API_BASE, settings.KG_STAGE)
+    started = time.monotonic()
     async with httpx.AsyncClient(timeout=30, transport=transport) as client:
         dsv = await get_instance(client, dsv_id, token)
         if not dsv:
+            log.warning("the dataset version %s was not found (stage %s)", dsv_id, settings.KG_STAGE)
             raise KGError(f"The dataset version {dsv_id} was not found in the Knowledge Graph.", 404)
         dataset = await parent_dataset(client, dsv_id, token)
+        log.info("dataset version %s: types %s, parent dataset %s", dsv_id, _types(dsv), uuid_of(dataset.get("@id")) if dataset else "not found")
 
         space_name = f"collab-d-{dsv_id}"
         space: dict[str, list[dict]] = {}
         for type_name in SPECIMEN_TYPES + STATE_TYPES:
             space[type_name] = await list_space(client, space_name, type_name, token)
+        log.info("space %s: %s", space_name, {k: len(v) for k, v in space.items() if v} or "empty")
 
         known: dict[str, Optional[dict]] = {}
         for items in space.values():
@@ -302,4 +334,6 @@ async def pull_dataset_version_bundle(dsv_uuid: str, token: str,
                     ids.extend(instance_refs(inst))
             await _fetch_many(client, ids, known, token)
 
+    log.info("pulled %d instances for %s in %.1f s (%d of the referenced ones could not be read)", len(known), dsv_id,
+             time.monotonic() - started, sum(1 for v in known.values() if v is None))
     return build_snapshot(dsv_id, dsv, dataset, space, known)

@@ -1,3 +1,4 @@
+import pytest
 import asyncio
 
 from app import checks, kg_client
@@ -53,3 +54,21 @@ def test_identical_value_on_dataset_and_version_is_flagged():
     res = checks.ds_dsv_results(dsv, {"fullName": "Same", "description": "other", "custodian": ["B"]})
     assert res["Full name"][0] == "NO" and "inheritance" in res["Full name"][1]
     assert res["Description"][0] == "YES"
+
+
+def test_a_failed_kg_request_is_logged_with_the_answer_of_the_kg(caplog):
+    import asyncio, logging
+    import httpx
+    from app import kg_client
+
+    def handler(request):
+        return httpx.Response(403, json={"message": "no read access to this space"})
+
+    caplog.set_level(logging.INFO, logger="curation_validator")
+    with pytest.raises(kg_client.KGError) as err:
+        asyncio.run(kg_client.pull_dataset_version_bundle("ea63e8b5-5339-4f6d-8fa4-6b06393f8d01", "secret-token",
+                                                          transport=httpx.MockTransport(handler)))
+    assert err.value.status == 403
+    text = caplog.text
+    assert "403" in text and "no read access" in text and "ea63e8b5-5339-4f6d-8fa4-6b06393f8d01" in text
+    assert "secret-token" not in text
