@@ -1,0 +1,302 @@
+import asyncio
+import base64
+import io
+import json
+import re
+import time
+
+import httpx
+import openpyxl
+import pytest
+from fastapi.testclient import TestClient
+
+from app import subjects_import as si
+from app.config import settings
+from app.main import app
+from app.routes import subjects_import_routes as routes
+
+P, T, I = si.PROPS, si.TYPES, si.KG_PREFIX
+DSV = "724d4af0-fe28-4032-8837-120b0d64a81c"
+SPACE = f"collab-d-{DSV}"
+META = si.META_SPACE
+
+
+def hid(n):
+    return "%08x-0000-4000-8000-%012x" % (n, n)
+
+
+def term(n, type_name, name, **extra):
+    return {"@id": I + hid(n), "@type": [T + type_name], P + "name": name, META: "controlled", **extra}
+
+
+TERMS = [term(1, "BiologicalSex", "male"), term(2, "BiologicalSex", "female"), term(3, "Species", "Homo sapiens"), term(4, "Species", "Mus musculus"),
+         term(5, "Handedness", "right handedness"), term(6, "Handedness", "left handedness"), term(7, "AgeCategory", "adult"), term(8, "AgeCategory", "late adult"),
+         term(9, "UnitOfMeasurement", "year"), term(10, "UnitOfMeasurement", "week"), term(11, "UnitOfMeasurement", "kilogram"), term(12, "UnitOfMeasurement", "gram"),
+         term(13, "UnitOfMeasurement", "volt"), term(14, "Disease", "stroke"), term(15, "SubjectAttribute", "alive"),
+         term(16, "Strain", "C57BL/6", **{P + "species": {"@id": I + hid(4)}})]
+
+
+class FakeKG:
+    def __init__(self, fail_on_write=None):
+        self.db = {x["@id"].rsplit("/", 1)[-1]: x for x in TERMS}
+        self.db[DSV] = {"@id": I + DSV, "@type": [T + "DatasetVersion"], META: SPACE, P + "studiedSpecimen": [{"@id": I + hid(500)}]}
+        self.db[hid(500)] = {"@id": I + hid(500), "@type": [T + "Subject"], META: SPACE, P + "lookupLabel": "sub-001"}
+        self.writes, self.fail_on_write = [], fail_on_write
+
+    def transport(self):
+        def handler(req: httpx.Request) -> httpx.Response:
+            path = req.url.path
+            if req.method == "GET" and path.endswith("/instances"):
+                kind = req.url.params["type"].rsplit("/", 1)[-1]
+                return httpx.Response(200, json={"data": [v for v in self.db.values() if v["@type"][0].endswith("/" + kind) and v.get(META) == req.url.params["space"]]})
+            uid = path.rsplit("/", 1)[-1]
+            if req.method == "GET":
+                return httpx.Response(200, json={"data": self.db[uid]}) if uid in self.db else httpx.Response(404, json={})
+            assert req.method in ("POST", "PATCH")
+            if self.fail_on_write is not None and len(self.writes) == self.fail_on_write:
+                self.fail_on_write = None
+                return httpx.Response(500, text="boom")
+            body = json.loads(req.content)
+            body.pop("@context")
+            assert req.url.params["space"] == SPACE
+            if req.method == "POST" and uid in self.db:
+                return httpx.Response(409)
+            if req.method == "PATCH" and uid not in self.db:
+                return httpx.Response(404)
+            d = self.db.setdefault(uid, {"@id": I + uid, META: SPACE})
+            for k, v in body.items():
+                key = k if k.startswith("http") or k == "@type" else P + k
+                d[key] = v
+            self.writes.append((req.method, uid))
+            return httpx.Response(200, json={})
+        return httpx.MockTransport(handler)
+
+
+MESSY = [
+    ["Study X - participant list", "", "", "", "", ""],
+    ["", "", "", "", "", ""],
+    ["ID", "Group", "Visit", "Sex", "Age (years)", "Weight"],
+    ["sub-010", "ctrl", "1", "M", "34,5", "70 kg"],
+    ["sub-010", "ctrl", "2", "Male", "35", "71 kg"],
+    ["sub-011", "pat", "1", "f", "67", "62 kg"],
+    ["sub-012", "pat", "1", "unknown", "41", ""],
+    ["sub-013", "pat", "1", "F", "50", ""],
+    ["sub-001", "ctrl", "1", "M", "30", ""],
+    ["Total: 5 participants", "", "", "", "", ""],
+]
+
+
+def fake_model(hallucinate_age_for="sub-013"):
+    """Reads the rows of the prompt like a (well-behaved but sometimes wrong) model."""
+    sexes = {"m": "male", "male": "male", "f": "female", "female": "female", "unknown": "unknown"}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        user = json.loads(req.content)["messages"][1]["content"]
+        sheet = user.split("<sheet>")[1].split("</sheet>")[0]
+        records, skipped = [], []
+        for line in sheet.strip().splitlines():
+            m = re.match(r"R(\d+): (.*)", line)
+            n, cells = int(m.group(1)), [c.strip() for c in m.group(2).split("|")]
+            if not re.match(r"sub-\d+", cells[0]):
+                skipped.append({"row": n, "why": "not a subject row"})
+                continue
+            w = re.match(r"(\d+)", cells[5])
+            age = "99" if cells[0] == hallucinate_age_for else cells[4].replace(",", ".")
+            records.append({"row": n, "subject_id": cells[0], "group": cells[1], "timepoint": int(cells[2]), "sex": sexes.get(cells[3].lower()),
+                            "species": "Homo sapiens", "strain": None, "handedness": None, "age": age, "age_unit": "year", "age_category": None,
+                            "weight": w.group(1) if w else None, "weight_unit": "kilogram" if w else None, "pathology": [], "attribute": ["alive"],
+                            "remarks": None, "since": None, "since_unit": None, "note": ""})
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps({"records": records, "skipped": skipped})}, "finish_reason": "stop"}],
+                                         "usage": {}})
+    return httpx.MockTransport(handler)
+
+
+@pytest.fixture
+def llm_on(monkeypatch):
+    monkeypatch.setattr(settings, "LLM_BASE_URL", "https://llm.example/v1")
+    monkeypatch.setattr(settings, "LLM_API_KEY", "k")
+    monkeypatch.setattr(settings, "LLM_MODEL", "m")
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+async def terms_of(kg):
+    async with httpx.AsyncClient(transport=kg.transport()) as c:
+        return await si.load_terms(c, "tok")
+
+
+# --------------------------------------------------------------------------------------------- reading files
+def test_csv_with_semicolons_and_windows_encoding_is_read():
+    data = "ID;Sex;Weight\r\nsub-1;m;2,5\r\n".encode("cp1252")
+    rows = si.read_sheets(data, "x.csv")[0]["rows"]
+    assert rows == [["ID", "Sex", "Weight"], ["sub-1", "m", "2,5"]]
+
+
+def test_excel_file_is_read_and_empty_tail_is_dropped():
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(["ID", "Age"])
+    ws.append(["a", 3.0])
+    ws.append([None, None])
+    buf = io.BytesIO()
+    wb.save(buf)
+    sheets = si.read_sheets(buf.getvalue(), "x.xlsx")
+    assert sheets[0]["rows"] == [["ID", "Age"], ["a", "3"]]
+
+
+def test_wrong_file_types_are_refused():
+    with pytest.raises(si.ImportError_):
+        si.read_sheets(b"x", "old.xls")
+
+
+# --------------------------------------------------------------------------------------------- extraction and review
+def test_model_suggestions_are_checked_by_code(llm_on):
+    kg = FakeKG()
+    terms = run(terms_of(kg))
+    out = run(si.extract(MESSY, terms, transport=fake_model()))
+    recs = {r["row"]: r for r in si.review(out["records"], terms)}
+    assert {r["subject_id"] for r in recs.values()} == {"sub-010", "sub-011", "sub-012", "sub-013", "sub-001"}
+    assert recs[4]["age"] == "34.5" and recs[4]["sex"] == "male" and recs[4]["weight"] == "70"
+    assert recs[6]["sex"] == "female"
+    # "unknown" is not a sex of the KG: emptied and reported
+    assert recs[7]["sex"] == "" and any(i["field"] == "sex" for i in recs[7]["issues"])
+    # an age the model made up (99 is nowhere in the row): emptied, flagged
+    assert recs[8]["age"] == "" and any("does not stand in row" in f for f in recs[8]["flags"])
+    assert {s["row"] for s in out["skipped"]} >= {1, 3, 10}
+
+
+def test_a_subject_id_that_is_not_in_the_row_is_not_included(llm_on):
+    rec = si.record_from_model({"row": 4, "subject_id": "sub-999"}, MESSY)
+    assert rec["include"] is False and rec["flags"]
+
+
+def test_review_catches_bad_values_and_units():
+    terms = run(terms_of(FakeKG()))
+    r = si.review_record({"row": 1, "subject_id": "s", "age": "abc", "weight": "70", "weight_unit": "volt", "strain": "C57BL/6", "species": "Homo sapiens",
+                          "handedness": "right"}, terms)
+    fields = {i["field"] for i in r["issues"]}
+    assert {"age", "weight_unit", "strain"} <= fields
+    assert r["handedness"] == "right handedness"           # the beginning of exactly one term
+    assert r["weight_unit"] == "" and r["strain"] == ""
+
+
+# --------------------------------------------------------------------------------------------- plan and apply
+def reviewed_records(terms):
+    out = run(si.extract(MESSY, terms, transport=fake_model()))
+    return si.review(out["records"], terms)
+
+
+def test_plan_skips_subjects_the_dataset_version_has_and_writes_nothing(llm_on):
+    kg = FakeKG()
+    terms = run(terms_of(kg))
+    recs = reviewed_records(terms)
+
+    async def go():
+        async with httpx.AsyncClient(transport=kg.transport()) as c:
+            return await si.make_plan(c, DSV, "tok", recs, terms)
+    plan, new, _ = run(go())
+    assert [s["label"] for s in plan["subjects"]] == ["sub-010", "sub-011", "sub-012", "sub-013"]
+    assert plan["skipped"][0]["label"] == "sub-001"
+    assert plan["instances"] == 5 + 4 and kg.writes == []        # 5 states + 4 subjects
+    assert plan["ignored_groups"] == ["ctrl", "pat"]
+
+
+def test_apply_writes_subjects_states_and_attaches_them_and_a_rerun_adds_nothing(llm_on):
+    kg = FakeKG()
+    terms = run(terms_of(kg))
+    recs = reviewed_records(terms)
+
+    async def go():
+        async with httpx.AsyncClient(transport=kg.transport()) as c:
+            plan, new, dsv = await si.make_plan(c, DSV, "tok", recs, terms)
+            res = await si.apply_plan(c, DSV, "tok", new, terms, dsv)
+            plan2, new2, _ = await si.make_plan(c, DSV, "tok", recs, terms)
+            return res, plan2, new2
+    res, plan2, new2 = run(go())
+    assert res["subjects_written"] == 4
+    subs = {v[P + "lookupLabel"]: v for v in kg.db.values() if v["@type"][0].endswith("/Subject")}
+    assert set(subs) == {"sub-001", "sub-010", "sub-011", "sub-012", "sub-013"}
+    s10 = subs["sub-010"]
+    assert s10[P + "biologicalSex"] == {"@id": I + hid(1)} and s10[P + "species"] == [{"@id": I + hid(3)}]
+    st = [kg.db[x["@id"].rsplit("/", 1)[-1]] for x in s10[P + "studiedState"]]
+    assert [s[P + "lookupLabel"] for s in st] == ["sub-010_state1", "sub-010_state2"]
+    assert st[0][P + "age"]["value"] == 34.5 and st[1][P + "age"]["value"] == 35 and st[1][P + "weight"]["value"] == 71
+    assert st[1][P + "descendedFrom"] == {"@id": I + st[0]["@id"].rsplit("/", 1)[-1]}
+    assert len(kg.db[DSV][P + "studiedSpecimen"]) == 5
+    assert new2 == [] and len(plan2["skipped"]) == 5           # nothing is written twice
+
+
+def test_a_run_that_stops_halfway_continues_without_duplicates(llm_on):
+    kg = FakeKG(fail_on_write=4)
+    terms = run(terms_of(kg))
+    recs = reviewed_records(terms)
+
+    async def first():
+        async with httpx.AsyncClient(transport=kg.transport()) as c:
+            plan, new, dsv = await si.make_plan(c, DSV, "tok", recs, terms)
+            await si.apply_plan(c, DSV, "tok", new, terms, dsv)
+    with pytest.raises(si.KGError):
+        run(first())
+    assert len(kg.db[DSV][P + "studiedSpecimen"]) == 1          # not attached yet
+
+    async def second():
+        async with httpx.AsyncClient(transport=kg.transport()) as c:
+            plan, new, dsv = await si.make_plan(c, DSV, "tok", recs, terms)
+            return await si.apply_plan(c, DSV, "tok", new, terms, dsv)
+    run(second())
+    labels = [v[P + "lookupLabel"] for v in kg.db.values() if v["@type"][0].endswith("/Subject")]
+    assert sorted(labels) == ["sub-001", "sub-010", "sub-011", "sub-012", "sub-013"]       # no duplicate
+    assert len([v for v in kg.db.values() if v["@type"][0].endswith("/SubjectState")]) == 5
+    assert len(kg.db[DSV][P + "studiedSpecimen"]) == 5
+
+
+def test_conflicting_sex_or_twice_the_same_time_point_stops_that_subject_only():
+    terms = run(terms_of(FakeKG()))
+    base = {"include": True, "species": "Homo sapiens", "age": "", "age_unit": ""}
+    recs = si.review([{**base, "row": 1, "subject_id": "a", "timepoint": 1, "sex": "male"}, {**base, "row": 2, "subject_id": "a", "timepoint": 2, "sex": "female"},
+                      {**base, "row": 3, "subject_id": "b", "timepoint": 1, "sex": "male"}, {**base, "row": 4, "subject_id": "b", "timepoint": 1, "sex": "male"},
+                      {**base, "row": 5, "subject_id": "c", "timepoint": 1, "sex": "male"}], terms)
+    subjects, problems = si.consolidate(recs)
+    assert [s["label"] for s in subjects] == ["c"] and len(problems) == 2
+
+
+# --------------------------------------------------------------------------------------------- the API
+def login():
+    c = TestClient(app, follow_redirects=False)
+    c.get("/auth/dev-login")
+    return c
+
+
+def test_api_flow_from_file_to_the_kg(monkeypatch, llm_on):
+    kg = FakeKG()
+    monkeypatch.setattr(routes, "KG_TRANSPORT", kg.transport())
+    monkeypatch.setattr(routes, "LLM_TRANSPORT", fake_model())
+    routes._TERMS.clear()
+    csv_text = "\n".join(";".join(r) for r in MESSY)
+    c = login()
+    r = c.post("/api/subjects-import/extract", json={"filename": "messy.csv", "content_base64": base64.b64encode(csv_text.encode()).decode()})
+    assert r.status_code == 200, r.text
+    job = r.json()["job"]
+    for _ in range(100):
+        st = c.get(f"/api/subjects-import/extract/{job}").json()
+        if st["status"] != "running":
+            break
+        time.sleep(0.05)
+    assert st["status"] == "done", st
+    records = st["result"]["records"]
+    assert len(records) == 6
+    plan = c.post("/api/subjects-import/plan", json={"dataset_version_uuid": DSV, "records": records}).json()
+    assert plan["instances"] == 9 and kg.writes == []
+    bad = c.post("/api/subjects-import/apply", json={"dataset_version_uuid": DSV, "records": records, "plan_hash": "0000"})
+    assert bad.status_code == 409
+    ok = c.post("/api/subjects-import/apply", json={"dataset_version_uuid": DSV, "records": records, "plan_hash": plan["plan_hash"]})
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["subjects_written"] == 4 and len(kg.db[DSV][P + "studiedSpecimen"]) == 5
+
+
+def test_api_needs_login_and_a_configured_model(monkeypatch):
+    assert TestClient(app).post("/api/subjects-import/extract", json={"filename": "a.csv", "content_base64": ""}).status_code == 401
+    monkeypatch.setattr(settings, "LLM_BASE_URL", "")
+    assert login().post("/api/subjects-import/extract", json={"filename": "a.csv", "content_base64": ""}).status_code == 503

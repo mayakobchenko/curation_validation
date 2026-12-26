@@ -1,0 +1,7 @@
+ID;Group;Visit;Sex;Age (years);Weight
+sub-010;ctrl;1;M;34,5;70 kg
+sub-010;ctrl;2;Male;35;71 kg
+sub-011;pat;1;f;67;62 kg
+sub-012;pat;1;unknown;41;
+sub-013;pat;1;F;50;
+sub-001;ctrl;1;M;30;

@@ -40,6 +40,12 @@ export const api = {
   reopenRun: (id) => request(`/api/validations/${id}/reopen`, { method: 'POST' }),
   submitRun: (id) => request(`/api/validations/${id}/submit`, { method: 'POST' }),
 
+  importTerms: () => request('/api/subjects-import/terms'),
+  importExtract: (payload) => request('/api/subjects-import/extract', { method: 'POST', body: JSON.stringify(payload) }),
+  importStatus: (job) => request(`/api/subjects-import/extract/${job}`),
+  importPlan: (payload) => request('/api/subjects-import/plan', { method: 'POST', body: JSON.stringify(payload) }),
+  importApply: (payload) => request('/api/subjects-import/apply', { method: 'POST', body: JSON.stringify(payload) }),
+
   descriptorFileUrl: (id) => `/api/validations/${id}/descriptor-file`,
   exportDocxUrl: (id) => `/api/validations/${id}/export.docx`,
   exportPdfUrl: (id) => `/api/validations/${id}/export.pdf`,

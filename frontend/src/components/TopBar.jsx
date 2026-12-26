@@ -25,6 +25,7 @@ export default function TopBar() {
         <nav className="topnav">
           <NavLink to="/" end>Validation runs</NavLink>
           <NavLink to="/new">New validation</NavLink>
+          <NavLink to="/subjects-import">Import subjects</NavLink>
         </nav>
         <div className="userchip">
           {user && <><span className="avatar">{initials(user.name)}</span><span>{user.name}</span></>}

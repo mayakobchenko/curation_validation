@@ -7,7 +7,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .config import settings
 from . import auth
-from .routes import validation, export_routes
+from .routes import validation, export_routes, subjects_import_routes
 
 # The validator's own messages (what is fetched from the KG, the Collab drive, the bucket and why it failed) go to the
 # log of the pod; LOG_LEVEL=DEBUG adds every request that worked.
@@ -28,6 +28,7 @@ app.include_router(auth.router)
 app.include_router(validation.router)
 app.include_router(validation.info_router)
 app.include_router(export_routes.router)
+app.include_router(subjects_import_routes.router)
 
 
 @app.get("/health")
