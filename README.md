@@ -183,3 +183,13 @@ npm run dev
 ```
 
 Open http://localhost:5173, click Log in — you'll land straight in the dashboard. You can click through the "start new validation" form and the checklist tabs, but actually pulling a dataset from the KG will fail in dev mode since that genuinely needs your EBRAINS login — that part only becomes testable once the real OIDC client exists.
+## Import subjects from a spreadsheet (AI-assisted)
+
+Page "Import subjects" (`/subjects-import`). For Excel/CSV files of subjects that are not perfectly filled in:
+
+1. A UiO language model (the models configured in `LLM_MODELS`) reads the rows and proposes clean values, using the names of the controlled terms of the KG.
+2. Plain code checks every value (a term must exist in the KG list, a number must stand in the source row, a subject must not repeat a time point). What fails is emptied and shown in red; the curator corrects the table.
+3. "Check the table" shows what would be written (nothing is written yet). "Write" adds the subjects and their states to the dataset version with the curator's own token, reads each instance back, and attaches the subjects to `studiedSpecimen`. Subjects whose ID the dataset version already has are skipped. Instance ids are derived from the dataset version and the subject label, so a run that stopped can simply be repeated.
+
+Groups are not created. The rows of the file are sent to the language model: use it for files without personal data only.
+Tests: `backend/tests/test_subjects_import.py` (fake KG, fake model) and `frontend/tests/subjects-import.e2e.cjs` (browser, against `backend/tests/serve_fake_subjects_import.py`).
