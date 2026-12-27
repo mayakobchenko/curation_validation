@@ -237,7 +237,7 @@ export default function SubjectsImport() {
           </div>
           {(read?.problems || []).map((p, i) => <Alert key={i} type="warning" showIcon style={{ marginBottom: 8 }} message={p} />)}
           {(read?.skipped || []).length > 0 && <p style={{ fontSize: 12, color: '#666' }}>Rows not used: {read.skipped.map((s) => `${s.row} (${s.why || 'not a subject row'})`).join(', ')}</p>}
-          <Table size="small" rowKey="row" dataSource={records} columns={columns} pagination={{ pageSize: 25 }} scroll={{ x: 2600 }} tableLayout="fixed" />
+          <Table size="small" rowKey="row" dataSource={records} columns={columns} pagination={{ pageSize: 25 }} sticky={{ offsetHeader: 61 }} scroll={{ x: 2600 }} tableLayout="fixed" />
           <div style={{ marginTop: 12 }}>
             <Checkbox checked={makeGroups} onChange={(e) => changeGroups(e.target.checked)} style={{ marginRight: 12 }}>Create a group for each name in the group column</Checkbox>
             <Button type="primary" loading={busy === 'planning'} disabled={!!busy || !dsvOk} onClick={check}>Check the table and show what will be written</Button>

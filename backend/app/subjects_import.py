@@ -196,7 +196,7 @@ Answer with ONE JSON object and nothing else:
 {"records": [{"row": <row number>, "subject_id": "...", "group": "..."|null, "timepoint": <int>|null, "sex": "..."|null,
  "species": "..."|null, "strain": "..."|null, "handedness": "..."|null, "age": "..."|null, "age_unit": "..."|null,
  "age_category": "..."|null, "weight": "..."|null, "weight_unit": "..."|null, "pathology": [], "attribute": [],
- "remarks": "..."|null, "since": "..."|null, "since_unit": "..."|null, "inferred": ["species"], "note": "what was unclear, or empty"}],
+ "remarks": "..."|null, "since": "..."|null, "since_unit": "..."|null, "inferred": ["species"], "note": "at most 12 words on what was unclear, or empty"}],
  "skipped": [{"row": <row number>, "why": "..."}]}"""
 
 
@@ -297,6 +297,7 @@ def record_from_model(raw: dict, rows: list[list[str]], extra_text: str = "") ->
     for k in ("subject_id", "group", "sex", "species", "strain", "handedness", "age", "age_unit", "age_category", "weight",
               "weight_unit", "remarks", "since", "since_unit", "note"):
         r[k] = _s(raw.get(k))
+    r["note"] = r["note"][:140] + ("…" if len(r["note"]) > 140 else "")
     for k in ("pathology", "attribute"):
         v = raw.get(k)
         r[k] = [_s(x) for x in (v if isinstance(v, list) else [v]) if _s(x)]
@@ -369,7 +370,7 @@ async def extract(rows: list[list[str]], terms: Terms, model: Optional[str] = No
             continue
         for raw in data["records"]:
             if isinstance(raw, dict):
-                rec = record_from_model(raw, rows)
+                rec = record_from_model(raw, rows, wishes or "")
                 if rec and first < rec["row"] <= last + 0:
                     records[rec["row"]] = rec
         for s in data.get("skipped") or []:
