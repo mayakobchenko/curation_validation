@@ -264,7 +264,7 @@ export default function SubjectsImport() {
                 { title: 'Age range', render: (_, g) => (g.age_min === null ? '' : `${g.age_min}–${g.age_max} ${g.age_unit}`) }]} />
           )}
           <div style={{ marginTop: 12 }}>
-            <Popconfirm title={`Write ${plan.subjects.length} subjects${plan.groups.length ? ` and ${plan.groups.length} groups` : ''} to the Knowledge Graph?`} description="Each one is read back after it is written. Subjects and groups already in the dataset version are not changed." okText="Write" onConfirm={write}
+            <Popconfirm title={`Write ${plan.subjects.length} subjects${plan.groups.length ? ` and ${plan.groups.length} groups` : ''} to the Knowledge Graph?`} description="Each one is read back after it is written. Subjects and groups already in the dataset version are not changed." okText="Write" onConfirm={write} placement="topLeft" overlayStyle={{ maxWidth: 380 }}
               disabled={!plan.subjects.length || plan.needs_attention > 0}>
               <Button type="primary" danger loading={busy === 'writing'} disabled={!plan.subjects.length || plan.needs_attention > 0 || !!busy}>Write to the dataset version</Button>
             </Popconfirm>
