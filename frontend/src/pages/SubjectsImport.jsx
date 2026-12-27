@@ -1,9 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
 import { Alert, Button, Checkbox, Input, InputNumber, Popconfirm, Progress, Select, Table, Tag, Upload, message } from 'antd'
-import { CloudUploadOutlined, RobotOutlined } from '@ant-design/icons'
+import { CheckCircleFilled, CloseCircleFilled, CloudUploadOutlined, RobotOutlined } from '@ant-design/icons'
 import { api } from '../api.js'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+const WISH_EXAMPLES = [
+  '">=65" means the age category "late adult", "<65" means "adult".',
+  'All subjects are Homo sapiens.',
+  'The ages are in years.',
+  '"pat" in the group column is a patient group.',
+  'Set the attribute "alive" for everybody.',
+]
 
 const toBase64 = (file) => new Promise((resolve, reject) => {
   const r = new FileReader()
@@ -15,6 +23,7 @@ const toBase64 = (file) => new Promise((resolve, reject) => {
 export default function SubjectsImport() {
   const [dsv, setDsv] = useState('')
   const [file, setFile] = useState(null)
+  const [fileInfo, setFileInfo] = useState('')
   const [llmInfo, setLlmInfo] = useState(null)
   const [model, setModel] = useState(undefined)
   const [terms, setTerms] = useState({})
@@ -40,6 +49,12 @@ export default function SubjectsImport() {
   }, [])
 
   const dsvOk = UUID.test(dsv.trim())
+  const pick = (f) => {
+    setFile(f)
+    const kb = f.size < 1024 * 1024 ? `${Math.max(1, Math.round(f.size / 1024))} KB` : `${(f.size / 1024 / 1024).toFixed(1)} MB`
+    setFileInfo(kb)
+    if (/\.(csv|tsv|txt)$/i.test(f.name)) f.text().then((t) => setFileInfo(`${kb}, ${t.split(/\r?\n/).filter((l) => l.trim()).length} lines`)).catch(() => {})
+  }
   const fail = (e) => setError({ text: e.message, at: new Date().toLocaleTimeString() })
 
   // follow a reading or a correction until it is finished; onDone gets the result
@@ -167,6 +182,7 @@ export default function SubjectsImport() {
   ]
 
   const models = (llmInfo?.models || []).filter((m) => m.available)
+  const selected = models.find((m) => m.id === model)
   const issues = (records || []).filter((r) => r.include && (r.issues || []).length).length
   const notes = (records || []).filter((r) => r.include && !(r.issues || []).length && ((r.inferred || []).length || (r.flags || []).length)).length
 
@@ -181,36 +197,52 @@ export default function SubjectsImport() {
       </div>
 
       <div className="card" style={{ marginBottom: 16 }}>
-        <div style={{ display: 'grid', gap: 12, maxWidth: 720 }}>
-          <label>Dataset version UUID
-            <Input value={dsv} onChange={(e) => setDsv(e.target.value)} placeholder="724d4af0-fe28-4032-8837-120b0d64a81c" status={dsv && !dsvOk ? 'error' : ''} />
-          </label>
-          <Upload accept=".xlsx,.xlsm,.csv,.tsv,.txt" maxCount={1} beforeUpload={(f) => { setFile(f); return false }} onRemove={() => setFile(null)}>
-            <Button icon={<CloudUploadOutlined />}>Choose the Excel or CSV file</Button>
-          </Upload>
-          {models.length > 1 && (
-            <label>Language model
-              <Select style={{ width: '100%' }} value={model} onChange={setModel} options={models.map((m) => ({ value: m.id, label: `${m.label} (${m.data_class} data)` }))} />
+        <h2 style={{ marginTop: 0, marginBottom: 12 }}>1. Choose the file</h2>
+        <Alert type="info" showIcon style={{ marginBottom: 16 }} message={`The rows of the file are sent to the selected UiO language model${selected ? ` (${selected.data_class} data)` : ''}. Use only files whose subject data are not personal or confidential (green data).`} />
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: 24 }}>
+          <div style={{ display: 'grid', gap: 12, alignContent: 'start' }}>
+            <label>Dataset version UUID
+              <Input value={dsv} onChange={(e) => setDsv(e.target.value.trim())} placeholder="724d4af0-fe28-4032-8837-120b0d64a81c" status={dsv && !dsvOk ? 'error' : ''} />
+              {dsv && (dsvOk
+                ? <span style={{ color: '#237804', fontSize: 12 }}><CheckCircleFilled /> This looks like a dataset version ID.</span>
+                : <span style={{ color: '#b4322b', fontSize: 12 }}><CloseCircleFilled /> This is not a UUID (like 724d4af0-fe28-4032-8837-120b0d64a81c).</span>)}
             </label>
-          )}
-          <label>Wishes for the model (optional)
-            <Input.TextArea rows={3} maxLength={2000} value={wishes} onChange={(e) => setWishes(e.target.value)}
-              placeholder={'For example: ">=65" means the age category "late adult" and "<65" means "adult". "pat" is a person with stroke. All subjects are Homo sapiens.'} />
-          </label>
-          <Alert type="info" showIcon message="The rows of the file are sent to the selected UiO language model. Use only files whose subject data are not personal or confidential (green data)." />
-          {llmInfo && !llmInfo.available && <Alert type="warning" showIcon message="No language model is configured for this deployment." />}
-          <div>
-            <Button type="primary" icon={<RobotOutlined />} loading={busy === 'reading'} disabled={!file || !dsvOk || !llmInfo?.available || !!busy} onClick={start}>Read the file</Button>
+            <Upload.Dragger accept=".xlsx,.xlsm,.csv,.tsv,.txt" maxCount={1} showUploadList={false} beforeUpload={(f) => { pick(f); return false }}>
+              <p style={{ margin: 0, fontSize: 28 }}><CloudUploadOutlined /></p>
+              {file
+                ? <><p style={{ margin: '4px 0 0' }}><b>{file.name}</b></p><p style={{ margin: 0, color: '#666' }}>{fileInfo}. Click or drop another file to replace it.</p></>
+                : <><p style={{ margin: '4px 0 0' }}><b>Drop the Excel or CSV file here</b></p><p style={{ margin: 0, color: '#666' }}>or click to choose it (.xlsx, .csv, .tsv)</p></>}
+            </Upload.Dragger>
+            {models.length > 1 && (
+              <label>Language model
+                <Select style={{ width: '100%' }} value={model} onChange={setModel} options={models.map((m) => ({ value: m.id, label: `${m.label} (${m.data_class} data)` }))} />
+              </label>
+            )}
           </div>
-          {busy === 'reading' && progress && <Progress percent={Math.round((progress.done / Math.max(progress.total, 1)) * 100)} />}
+          <div style={{ display: 'grid', gap: 8, alignContent: 'start' }}>
+            <label>Wishes for the model (optional)
+              <Input.TextArea rows={6} maxLength={2000} value={wishes} onChange={(e) => setWishes(e.target.value)}
+                placeholder={'For example: ">=65" means the age category "late adult" and "<65" means "adult". "pat" is a person with stroke. All subjects are Homo sapiens.'} />
+            </label>
+            <div style={{ fontSize: 12, color: '#666' }}>Click an example to add it:
+              <div style={{ marginTop: 4, display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {WISH_EXAMPLES.map((w) => <Tag key={w} style={{ cursor: 'pointer', whiteSpace: 'normal' }} onClick={() => setWishes((t) => (t ? t.replace(/\s*$/, ' ') : '') + w)}>{w}</Tag>)}
+              </div>
+            </div>
+          </div>
         </div>
+        {llmInfo && !llmInfo.available && <Alert type="warning" showIcon style={{ marginTop: 12 }} message="No language model is configured for this deployment." />}
+        <div style={{ marginTop: 16 }}>
+          <Button type="primary" icon={<RobotOutlined />} loading={busy === 'reading'} disabled={!file || !dsvOk || !llmInfo?.available || !!busy} onClick={start}>Read the file</Button>
+        </div>
+        {busy === 'reading' && progress && <Progress style={{ marginTop: 12 }} percent={Math.round((progress.done / Math.max(progress.total, 1)) * 100)} />}
       </div>
 
       {error && <Alert type="error" showIcon style={{ marginBottom: 16 }} message={`${error.text} (${error.at})`} />}
 
       {records && (
         <div className="card" style={{ marginBottom: 16 }}>
-          <h2 style={{ marginTop: 0 }}>1. Check the table</h2>
+          <h2 style={{ marginTop: 0 }}>2. Check the table</h2>
           <p>{records.length} rows were read{read?.sheets?.length > 1 ? ` from the sheet "${read.sheet}"` : ''} with {read?.model || 'the model'}. Fields marked * are required (the wizard needs them too).</p>
           <Alert type="info" showIcon style={{ marginBottom: 12 }} message="How to read the table" description={
             <div>
@@ -248,7 +280,7 @@ export default function SubjectsImport() {
 
       {plan && (
         <div className="card" style={{ marginBottom: 16 }}>
-          <h2 style={{ marginTop: 0 }}>2. What will be written</h2>
+          <h2 style={{ marginTop: 0 }}>3. What will be written</h2>
           <p><b>{plan.subjects.length}</b> new subjects{plan.groups.length > 0 && <> in <b>{plan.groups.length}</b> {plan.groups.length === 1 ? 'group' : 'groups'}</>} ({plan.instances} instances with the states) into the dataset version {dsv.trim()}.</p>
           {plan.skipped.map((s) => <Alert key={s.label} type="info" showIcon style={{ marginBottom: 6 }} message={`${s.label}: ${s.why}`} />)}
           {plan.problems.map((p, i) => <Alert key={i} type="warning" showIcon style={{ marginBottom: 6 }} message={p} />)}
