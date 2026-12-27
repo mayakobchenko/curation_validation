@@ -497,3 +497,13 @@ def test_a_cut_off_answer_is_read_again_in_smaller_parts(llm_on):
     terms = run(terms_of(FakeKG()))
     out = run(si.extract(rows, terms, transport=cut_off_model(3)))
     assert len(out["records"]) == 10 and out["problems"] == []
+
+
+def test_numbers_in_the_wishes_count_as_given_in_the_first_reading(llm_on):
+    def handler(req):
+        body = {"records": [{"row": 1, "subject_id": "s1", "age": "65-82", "age_unit": "year", "note": "x" * 300}], "skipped": []}
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(body)}, "finish_reason": "stop"}], "usage": {}})
+    terms = run(terms_of(FakeKG()))
+    out = run(si.extract([["s1", ">=65"]], terms, transport=httpx.MockTransport(handler), wishes=">=65 should be 65-82"))
+    r = out["records"][0]
+    assert r["age"] == "65-82" and len(r["note"]) <= 141
