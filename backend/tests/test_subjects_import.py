@@ -457,3 +457,43 @@ def test_a_subject_in_two_groups_stops_and_mixed_age_units_give_no_range():
     summary = si.group_summary(g)
     assert summary["age_min"] is None and "different units" in summary["note"]
     assert si.consolidate(recs, make_groups=False)[0][0]["label"] == "a"        # the group column is ignored then
+
+
+# --------------------------------------------------------------------------------------------- age ranges, cut-off answers
+def test_an_age_range_is_accepted_and_written_as_a_range():
+    terms = run(terms_of(FakeKG()))
+    r = si.review([{**si.blank_record(2), "subject_id": "a", "species": "Homo sapiens", "age_category": "late adult", "attribute": ["alive"],
+                    "age": "65 – 82", "age_unit": "year"}], terms)[0]
+    assert r["age"] == "65-82" and not r["issues"]
+    subs, _ = si.consolidate([r])
+    inst = si.build_instances(DSV, subs[0], terms)[0]
+    age = inst["payload"]["age"]
+    assert age["@type"].endswith("QuantitativeValueRange") and age["minValue"] == 65 and age["maxValue"] == 82
+    g = si.group_summary({"label": "g", "subjects": subs})
+    assert (g["age_min"], g["age_max"], g["age_unit"]) == (65, 82, "year")
+
+
+def test_a_range_that_is_not_in_the_row_or_the_request_is_emptied():
+    rec = si.record_from_model({"row": 1, "subject_id": "s1", "age": "65-82", "age_unit": "year"}, [["s1", "old"]])
+    assert rec["age"] == "" and any("does not stand" in f for f in rec["flags"])
+    rec = si.record_from_model({"row": 1, "subject_id": "s1", "age": "65-82", "age_unit": "year"}, [["s1", "old"]], "age 65-82 for all >=65")
+    assert rec["age"] == "65-82"
+
+
+def cut_off_model(limit):
+    """Answers only up to `limit` rows; a longer request is cut off at the output limit (finish_reason length)."""
+    ok = fake_model()
+
+    def handler(req):
+        user = json.loads(req.content)["messages"][1]["content"]
+        if len(re.findall(r"^R\d+:", user.split("<sheet>")[1].split("</sheet>")[0], re.M)) > limit:
+            return httpx.Response(200, json={"choices": [{"message": {"content": '{"records": [{"row": 1'}, "finish_reason": "length"}], "usage": {}})
+        return ok.handler(req)
+    return httpx.MockTransport(handler)
+
+
+def test_a_cut_off_answer_is_read_again_in_smaller_parts(llm_on):
+    rows = [["id", "group", "tp", "sex", "age", "weight"]] + [[f"sub-{i:03d}", "g", "1", "m", "30", "70 kg"] for i in range(1, 11)]
+    terms = run(terms_of(FakeKG()))
+    out = run(si.extract(rows, terms, transport=cut_off_model(3)))
+    assert len(out["records"]) == 10 and out["problems"] == []
