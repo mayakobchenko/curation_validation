@@ -205,8 +205,8 @@ def test_plan_skips_subjects_the_dataset_version_has_and_writes_nothing(llm_on):
     plan, new, _ = run(go())
     assert [s["label"] for s in plan["subjects"]] == ["sub-010", "sub-011", "sub-012", "sub-013"]
     assert plan["skipped"][0]["label"] == "sub-001"
-    assert plan["instances"] == 5 + 4 and kg.writes == []        # 5 states + 4 subjects
-    assert plan["ignored_groups"] == ["ctrl", "pat"]
+    assert plan["instances"] == 5 + 4 + 4 and kg.writes == []        # 5 states + 4 subjects + 2 group states + 2 groups
+    assert [g["label"] for g in plan["groups"]] == ["ctrl", "pat"]
 
 
 def test_apply_writes_subjects_states_and_attaches_them_and_a_rerun_adds_nothing(llm_on):
@@ -230,8 +230,8 @@ def test_apply_writes_subjects_states_and_attaches_them_and_a_rerun_adds_nothing
     assert [s[P + "lookupLabel"] for s in st] == ["sub-010_state1", "sub-010_state2"]
     assert st[0][P + "age"]["value"] == 34.5 and st[1][P + "age"]["value"] == 35 and st[1][P + "weight"]["value"] == 71
     assert st[1][P + "descendedFrom"] == {"@id": I + st[0]["@id"].rsplit("/", 1)[-1]}
-    assert len(kg.db[DSV][P + "studiedSpecimen"]) == 5
-    assert new2 == [] and len(plan2["skipped"]) == 5           # nothing is written twice
+    assert len(kg.db[DSV][P + "studiedSpecimen"]) == 7        # sub-001 + 4 new subjects + 2 groups
+    assert new2["subjects"] == [] and new2["groups"] == [] and len(plan2["skipped"]) == 5           # nothing is written twice
 
 
 def test_a_run_that_stops_halfway_continues_without_duplicates(llm_on):
@@ -255,7 +255,7 @@ def test_a_run_that_stops_halfway_continues_without_duplicates(llm_on):
     labels = [v[P + "lookupLabel"] for v in kg.db.values() if v["@type"][0].endswith("/Subject")]
     assert sorted(labels) == ["sub-001", "sub-010", "sub-011", "sub-012", "sub-013"]       # no duplicate
     assert len([v for v in kg.db.values() if v["@type"][0].endswith("/SubjectState")]) == 5
-    assert len(kg.db[DSV][P + "studiedSpecimen"]) == 5
+    assert len(kg.db[DSV][P + "studiedSpecimen"]) == 7
 
 
 def test_conflicting_sex_or_twice_the_same_time_point_stops_that_subject_only():
@@ -294,12 +294,12 @@ def test_api_flow_from_file_to_the_kg(monkeypatch, llm_on):
     records = st["result"]["records"]
     assert len(records) == 6
     plan = c.post("/api/subjects-import/plan", json={"dataset_version_uuid": DSV, "records": records}).json()
-    assert plan["instances"] == 9 and kg.writes == []
+    assert plan["instances"] == 13 and kg.writes == []
     bad = c.post("/api/subjects-import/apply", json={"dataset_version_uuid": DSV, "records": records, "plan_hash": "0000"})
     assert bad.status_code == 409
     ok = c.post("/api/subjects-import/apply", json={"dataset_version_uuid": DSV, "records": records, "plan_hash": plan["plan_hash"]})
     assert ok.status_code == 200, ok.text
-    assert ok.json()["subjects_written"] == 4 and len(kg.db[DSV][P + "studiedSpecimen"]) == 5
+    assert ok.json()["subjects_written"] == 4 and ok.json()["groups_written"] == 2 and len(kg.db[DSV][P + "studiedSpecimen"]) == 7
 
 
 def test_api_needs_login_and_a_configured_model(monkeypatch):
@@ -391,3 +391,69 @@ def test_api_revise_and_marked_file(monkeypatch, llm_on):
     assert xlsx.status_code == 200 and xlsx.headers["content-type"].startswith("application/vnd.openxmlformats")
     assert openpyxl.load_workbook(io.BytesIO(xlsx.content)).sheetnames == ["Your file, checked", "Legend"]
     assert c.post("/api/subjects-import/revise", json={"job": "nope", "records": [], "request": "x"}).status_code == 404
+
+
+# --------------------------------------------------------------------------------------------- groups
+def apply_all(kg, recs, terms, make_groups=True):
+    async def go():
+        async with httpx.AsyncClient(transport=kg.transport()) as c:
+            plan, new, dsv = await si.make_plan(c, DSV, "tok", recs, terms, make_groups)
+            res = await si.apply_plan(c, DSV, "tok", new, terms, dsv) if new["subjects"] else {}
+            return plan, res
+    return run(go())
+
+
+def kg_by_label(kg, kind):
+    return {v[P + "lookupLabel"]: v for v in kg.db.values() if v["@type"][0].endswith("/" + kind)}
+
+
+def test_groups_are_written_like_the_wizard_writes_them(llm_on):
+    kg = FakeKG()
+    terms = run(terms_of(kg))
+    plan, res = apply_all(kg, reviewed_records(terms), terms)
+    assert res == {"subjects_written": 4, "groups_written": 2}
+    groups, states = kg_by_label(kg, "SubjectGroup"), kg_by_label(kg, "SubjectGroupState")
+    pat, subs = groups["pat"], kg_by_label(kg, "Subject")
+    assert pat[P + "numberOfSubjects"] == 3 and pat[P + "quantity"] == 3
+    assert pat[P + "species"] == [{"@id": I + hid(3)}] and pat[P + "biologicalSex"] == [{"@id": I + hid(2)}]       # sub-012 has no sex (unknown)
+    gs = kg.db[pat[P + "studiedState"][0]["@id"].rsplit("/", 1)[-1]]
+    assert gs[P + "lookupLabel"] == "pat_state" and gs[P + "ageCategory"] == [{"@id": I + hid(7)}] and gs[P + "attribute"] == [{"@id": I + hid(15)}]
+    assert gs[P + "age"]["minValue"] == 41 and gs[P + "age"]["maxValue"] == 67 and gs[P + "age"]["@type"].endswith("QuantitativeValueRange")
+    gid = pat["@id"].rsplit("/", 1)[-1]
+    assert subs["sub-011"][P + "isPartOf"] == {"@id": I + gid} and subs["sub-013"][P + "isPartOf"] == {"@id": I + gid}
+    assert P + "isPartOf" not in subs["sub-001"]                 # the subject that was there already is not touched
+    assert gid in [x["@id"].rsplit("/", 1)[-1] for x in kg.db[DSV][P + "studiedSpecimen"]]
+    assert plan["without_group"] == []
+
+
+def test_groups_can_be_switched_off(llm_on):
+    kg = FakeKG()
+    terms = run(terms_of(kg))
+    plan, res = apply_all(kg, reviewed_records(terms), terms, make_groups=False)
+    assert res == {"subjects_written": 4, "groups_written": 0} and plan["groups"] == []
+    assert not kg_by_label(kg, "SubjectGroup") and all(P + "isPartOf" not in v for v in kg_by_label(kg, "Subject").values())
+
+
+def test_a_group_the_dataset_version_has_already_is_not_touched(llm_on):
+    kg = FakeKG()
+    kg.db[hid(600)] = {"@id": I + hid(600), "@type": [T + "SubjectGroup"], META: SPACE, P + "lookupLabel": "Pat"}
+    kg.db[DSV][P + "studiedSpecimen"].append({"@id": I + hid(600)})
+    terms = run(terms_of(kg))
+    plan, res = apply_all(kg, reviewed_records(terms), terms)
+    assert res["subjects_written"] == 1 and set(kg_by_label(kg, "Subject")) == {"sub-001", "sub-010"}       # only the ctrl subject is new
+    assert sum(1 for s in plan["skipped"] if "already has the group" in s["why"]) == 3
+    assert [g["label"] for g in plan["groups"]] == ["ctrl"]
+
+
+def test_a_subject_in_two_groups_stops_and_mixed_age_units_give_no_range():
+    terms = run(terms_of(FakeKG()))
+    base = {"include": True, "species": "Homo sapiens", "age_category": "adult", "attribute": ["alive"], "timepoint": 1}
+    recs = si.review([{**base, "row": 1, "subject_id": "a", "group": "g1"}, {**base, "row": 2, "subject_id": "a", "timepoint": 2, "group": "g2"},
+                      {**base, "row": 3, "subject_id": "b", "group": "g3", "age": "30", "age_unit": "year"},
+                      {**base, "row": 4, "subject_id": "c", "group": "g3", "age": "8", "age_unit": "week"}], terms)
+    subjects, problems = si.consolidate(recs)
+    assert [s["label"] for s in subjects] == ["b", "c"] and any("group differs" in p for p in problems)
+    g = si.collect_groups(subjects)[0]
+    summary = si.group_summary(g)
+    assert summary["age_min"] is None and "different units" in summary["note"]
+    assert si.consolidate(recs, make_groups=False)[0][0]["label"] == "a"        # the group column is ignored then

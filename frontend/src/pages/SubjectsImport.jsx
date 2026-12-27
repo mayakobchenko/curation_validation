@@ -25,6 +25,7 @@ export default function SubjectsImport() {
   const [read, setRead] = useState(null)          // what the reading said: skipped rows, problems, model, sheet
   const [plan, setPlan] = useState(null)
   const [wishes, setWishes] = useState('')
+  const [makeGroups, setMakeGroups] = useState(true)
   const [request, setRequest] = useState('')
   const [jobId, setJobId] = useState(null)
   const [reply, setReply] = useState('')
@@ -79,7 +80,7 @@ export default function SubjectsImport() {
 
   const download = async () => {
     try {
-      const blob = await api.importAnnotated({ job: jobId, records })
+      const blob = await api.importAnnotated({ job: jobId, records, make_groups: makeGroups })
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a'); a.href = url; a.download = `${(file?.name || 'subjects').replace(/\.[^.]+$/, '')}_checked.xlsx`
       document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000)
@@ -97,12 +98,13 @@ export default function SubjectsImport() {
     }))
   }
 
+  const changeGroups = (v) => { setPlan(null); setMakeGroups(v) }
   const edit = (row, patch) => { setPlan(null); setRecords((rs) => rs.map((r) => (r.row === row ? { ...r, ...patch } : r))) }
 
   const check = async () => {
     setError(null); setBusy('planning')
     try {
-      const p = await api.importPlan({ dataset_version_uuid: dsv.trim(), records })
+      const p = await api.importPlan({ dataset_version_uuid: dsv.trim(), records, make_groups: makeGroups })
       setRecords(p.records); setPlan(p)
     } catch (e) { fail(e) } finally { setBusy('') }
   }
@@ -110,8 +112,8 @@ export default function SubjectsImport() {
   const write = async () => {
     setError(null); setBusy('writing')
     try {
-      const r = await api.importApply({ dataset_version_uuid: dsv.trim(), records, plan_hash: plan.plan_hash })
-      setDone(r); setPlan(null); message.success(`${r.subjects_written} subjects written to the dataset version.`)
+      const r = await api.importApply({ dataset_version_uuid: dsv.trim(), records, plan_hash: plan.plan_hash, make_groups: makeGroups })
+      setDone(r); setPlan(null); message.success(`${r.subjects_written} subjects and ${r.groups_written} groups written to the dataset version.`)
     } catch (e) { fail(e) } finally { setBusy('') }
   }
 
@@ -149,7 +151,7 @@ export default function SubjectsImport() {
     { title: 'Since previous', width: 90, render: txt('since', 66) },
     { title: 'Unit', width: 100, render: sel('since_unit', 'age_unit') },
     { title: 'Remarks', width: 170, render: txt('remarks', 158) },
-    { title: 'Group (not written)', width: 110, render: txt('group', 98) },
+    { title: 'Group', width: 110, render: txt('group', 98) },
     { title: 'To check', width: 360, render: (_, r) => (
       <div style={{ fontSize: 12 }}>
         {(r.issues || []).map((i, k) => <div key={`i${k}`} style={{ color: '#b4322b' }}>{i.message}</div>)}
@@ -232,6 +234,7 @@ export default function SubjectsImport() {
           {(read?.skipped || []).length > 0 && <p style={{ fontSize: 12, color: '#666' }}>Rows not used: {read.skipped.map((s) => `${s.row} (${s.why || 'not a subject row'})`).join(', ')}</p>}
           <Table size="small" rowKey="row" dataSource={records} columns={columns} pagination={{ pageSize: 25 }} scroll={{ x: 2400 }} />
           <div style={{ marginTop: 12 }}>
+            <Checkbox checked={makeGroups} onChange={(e) => changeGroups(e.target.checked)} style={{ marginRight: 12 }}>Create a group for each name in the group column</Checkbox>
             <Button type="primary" loading={busy === 'planning'} disabled={!!busy || !dsvOk} onClick={check}>Check the table and show what will be written</Button>
             <Button style={{ marginLeft: 8 }} disabled={!!busy} onClick={download}>Download my file with the problems marked</Button>
           </div>
@@ -241,15 +244,22 @@ export default function SubjectsImport() {
       {plan && (
         <div className="card" style={{ marginBottom: 16 }}>
           <h2 style={{ marginTop: 0 }}>2. What will be written</h2>
-          <p><b>{plan.subjects.length}</b> new subjects with {plan.instances - plan.subjects.length} states ({plan.instances} instances) into the dataset version {dsv.trim()}.</p>
+          <p><b>{plan.subjects.length}</b> new subjects{plan.groups.length > 0 && <> in <b>{plan.groups.length}</b> {plan.groups.length === 1 ? 'group' : 'groups'}</>} ({plan.instances} instances with the states) into the dataset version {dsv.trim()}.</p>
           {plan.skipped.map((s) => <Alert key={s.label} type="info" showIcon style={{ marginBottom: 6 }} message={`${s.label}: ${s.why}`} />)}
           {plan.problems.map((p, i) => <Alert key={i} type="warning" showIcon style={{ marginBottom: 6 }} message={p} />)}
-          {plan.ignored_groups.length > 0 && <Alert type="info" showIcon style={{ marginBottom: 6 }} message={`The groups (${plan.ignored_groups.join(', ')}) are not created; the subjects are written without a group.`} />}
+          {plan.make_groups && plan.without_group.length > 0 && <Alert type="info" showIcon style={{ marginBottom: 6 }} message={`No group is given for ${plan.without_group.join(', ')}; they are written without a group.`} />}
           {plan.needs_attention > 0 && <Alert type="error" showIcon style={{ marginBottom: 6 }} message={`${plan.needs_attention} included ${plan.needs_attention === 1 ? "row misses" : "rows miss"} a required value or a unit (red in the table). Fix ${plan.needs_attention === 1 ? "it" : "them"} or take the rows out, then check again.`} />}
           <Table size="small" rowKey="label" dataSource={plan.subjects} pagination={{ pageSize: 10 }}
-            columns={[{ title: 'Subject', dataIndex: 'label' }, { title: 'States', dataIndex: 'states' }, { title: 'Sex', dataIndex: 'sex' }, { title: 'Species', dataIndex: 'species' }, { title: 'Strain', dataIndex: 'strain' }]} />
+            columns={[{ title: 'Subject', dataIndex: 'label' }, { title: 'Group', dataIndex: 'group' }, { title: 'States', dataIndex: 'states' }, { title: 'Sex', dataIndex: 'sex' }, { title: 'Species', dataIndex: 'species' }, { title: 'Strain', dataIndex: 'strain' }]} />
+          {plan.groups.length > 0 && (
+            <Table size="small" style={{ marginTop: 12 }} rowKey="label" dataSource={plan.groups} pagination={false}
+              columns={[{ title: 'Group', dataIndex: 'label' }, { title: 'Subjects', dataIndex: 'subjects' },
+                { title: 'Age category', render: (_, g) => g.age_category.join(', ') }, { title: 'Attributes', render: (_, g) => g.attribute.join(', ') },
+                { title: 'Pathology', render: (_, g) => g.pathology.join(', ') }, { title: 'Handedness', dataIndex: 'handedness' },
+                { title: 'Age range', render: (_, g) => (g.age_min === null ? '' : `${g.age_min}–${g.age_max} ${g.age_unit}`) }]} />
+          )}
           <div style={{ marginTop: 12 }}>
-            <Popconfirm title={`Write ${plan.subjects.length} subjects to the Knowledge Graph?`} description="Each one is read back after it is written. Subjects already in the dataset version are not changed." okText="Write" onConfirm={write}
+            <Popconfirm title={`Write ${plan.subjects.length} subjects${plan.groups.length ? ` and ${plan.groups.length} groups` : ''} to the Knowledge Graph?`} description="Each one is read back after it is written. Subjects and groups already in the dataset version are not changed." okText="Write" onConfirm={write}
               disabled={!plan.subjects.length || plan.needs_attention > 0}>
               <Button type="primary" danger loading={busy === 'writing'} disabled={!plan.subjects.length || plan.needs_attention > 0 || !!busy}>Write to the dataset version</Button>
             </Popconfirm>
@@ -257,7 +267,7 @@ export default function SubjectsImport() {
         </div>
       )}
 
-      {done && <Alert type="success" showIcon message={`${done.subjects_written} subjects were written to the dataset version: ${done.subjects.join(', ')}.`} description="Every instance was read back from the Knowledge Graph and the dataset version lists the new subjects." />}
+      {done && <Alert type="success" showIcon message={`${done.subjects_written} subjects${done.groups_written ? ` and ${done.groups_written} groups (${done.groups.join(', ')})` : ''} were written to the dataset version: ${done.subjects.join(', ')}.`} description="Every instance was read back from the Knowledge Graph and the dataset version lists the new subjects and groups." />}
     </>
   )
 }
