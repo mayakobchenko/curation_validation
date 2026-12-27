@@ -6,7 +6,7 @@ from tests import test_subjects_import as t
 from app.config import settings
 from app.routes import subjects_import_routes as routes
 settings.LLM_BASE_URL = "https://llm.example/v1"; settings.LLM_API_KEY = "k"; settings.LLM_MODEL = "m"
-kg = t.FakeKG(); routes.KG_TRANSPORT = kg.transport(); routes.LLM_TRANSPORT = t.fake_model()
+kg = t.FakeKG(); routes.KG_TRANSPORT = kg.transport(); routes.LLM_TRANSPORT = t.fake_model(no_age_category_for="sub-012")
 import app.main as m, uvicorn
 from starlette.routing import Route
 from starlette.responses import JSONResponse

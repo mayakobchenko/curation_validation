@@ -42,6 +42,12 @@ export const api = {
 
   importTerms: () => request('/api/subjects-import/terms'),
   importExtract: (payload) => request('/api/subjects-import/extract', { method: 'POST', body: JSON.stringify(payload) }),
+  importRevise: (payload) => request('/api/subjects-import/revise', { method: 'POST', body: JSON.stringify(payload) }),
+  importAnnotated: async (payload) => {
+    const res = await fetch('/api/subjects-import/annotated', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || `Request failed: ${res.status}`)
+    return res.blob()
+  },
   importStatus: (job) => request(`/api/subjects-import/extract/${job}`),
   importPlan: (payload) => request('/api/subjects-import/plan', { method: 'POST', body: JSON.stringify(payload) }),
   importApply: (payload) => request('/api/subjects-import/apply', { method: 'POST', body: JSON.stringify(payload) }),
