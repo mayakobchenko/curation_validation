@@ -425,12 +425,12 @@ def review(records: list[dict], terms: Terms) -> list[dict]:
 
 
 # ------------------------------------------------------------------ 4. subjects with states
-def consolidate(records: list[dict]) -> tuple[list[dict], list[str]]:
-    subjects, problems, _ = consolidate_detailed(records)
+def consolidate(records: list[dict], make_groups: bool = True) -> tuple[list[dict], list[str]]:
+    subjects, problems, _ = consolidate_detailed(records, make_groups)
     return subjects, problems
 
 
-def consolidate_detailed(records: list[dict]) -> tuple[list[dict], list[str], dict[int, str]]:
+def consolidate_detailed(records: list[dict], make_groups: bool = True) -> tuple[list[dict], list[str], dict[int, str]]:
     """Included records -> subjects with ordered states. Problems that stop a subject are returned as text,
     and as {row: text} so that the rows can be marked in the curator's own file."""
     by: dict[str, list[dict]] = {}
@@ -446,8 +446,8 @@ def consolidate_detailed(records: list[dict]) -> tuple[list[dict], list[str], di
             problems.append(msg)
             rows_of.update({r["row"]: msg for r in rs})
             continue
-        sub: dict[str, Any] = {"label": sid, "group": next((r["group"] for r in rs if r["group"]), ""), "rows": [r["row"] for r in rs]}
-        for f in ("sex", "species", "strain", "handedness"):
+        sub: dict[str, Any] = {"label": sid, "rows": [r["row"] for r in rs]}
+        for f in ("sex", "species", "strain", "handedness") + (("group",) if make_groups else ()):
             vals = list(dict.fromkeys(r[f] for r in rs if r[f]))
             if len(vals) > 1:
                 msg = f"{sid}: {f} differs between the rows ({', '.join(vals)}); the subject is not written. Make it the same in all rows."
@@ -458,6 +458,7 @@ def consolidate_detailed(records: list[dict]) -> tuple[list[dict], list[str], di
             sub[f] = vals[0] if vals else ""
         if sub is None:
             continue
+        sub.setdefault("group", "")
         sub["states"] = [{k: r[k] for k in ("timepoint", "age", "age_unit", "age_category", "weight", "weight_unit", "pathology", "attribute",
                                             "remarks", "since", "since_unit", "row")} for r in rs]
         subjects.append(sub)
@@ -472,7 +473,7 @@ def _ns(dsv: str, *parts: str) -> str:
     return str(uuid.uuid5(uuid.NAMESPACE_URL, "curation-validator/subjects-import/" + dsv + "/" + "/".join(parts)))
 
 
-def build_instances(dsv: str, subject: dict, terms: Terms) -> list[dict]:
+def build_instances(dsv: str, subject: dict, terms: Terms, group_label: str = "") -> list[dict]:
     """The instances of one subject in writing order (states first, the subject last): [{"id", "type", "payload"}]."""
     def tid(kind, name):
         t = terms.find(kind, name)
@@ -504,6 +505,8 @@ def build_instances(dsv: str, subject: dict, terms: Terms) -> list[dict]:
         state_ids.append(sid)
         prev = sid
     node = {"@type": [TYPES + "Subject"], "lookupLabel": label, "internalIdentifier": label, "studiedState": [_link(s) for s in state_ids]}
+    if group_label:
+        node["isPartOf"] = _link(group_id(dsv, group_label))
     if subject.get("sex"):
         node["biologicalSex"] = _link(tid("sex", subject["sex"]))
     if subject.get("strain"):
@@ -511,6 +514,91 @@ def build_instances(dsv: str, subject: dict, terms: Terms) -> list[dict]:
     elif subject.get("species"):
         node["species"] = [_link(tid("species", subject["species"]))]
     out.append({"id": _ns(dsv, label), "type": "Subject", "label": label, "payload": node})
+    return out
+
+
+# ------------------------------------------------------------------ groups
+def group_id(dsv: str, label: str) -> str:
+    return _ns(dsv, "group", label)
+
+
+def collect_groups(subjects: list[dict]) -> list[dict]:
+    """The subjects that share a name in the group column -> [{"label", "subjects": [subject, ...]}], in the order of the file."""
+    by: dict[str, dict] = {}
+    for s in subjects:
+        if s.get("group"):
+            by.setdefault(norm(s["group"]), {"label": s["group"], "subjects": []})["subjects"].append(s)
+    return list(by.values())
+
+
+def group_summary(group: dict) -> dict:
+    """What the group state holds, worked out from the states of the members (as the wizard does)."""
+    members = group["subjects"]
+    states = [st for m in members for st in m["states"]]
+
+    def union(key):
+        return list(dict.fromkeys(x for st in states for x in (st[key] if isinstance(st[key], list) else [st[key]]) if x))
+    hands = list(dict.fromkeys(m["handedness"] for m in members if m.get("handedness")))
+    ages = [(float(st["age"].replace(",", ".")), st["age_unit"]) for st in states if st["age"] and st["age_unit"]]
+    units = {u for _, u in ages}
+    summary: dict[str, Any] = {"age_category": union("age_category"), "attribute": union("attribute"), "pathology": union("pathology"),
+                               "handedness": hands[0] if len(hands) == 1 else "", "age_min": None, "age_max": None, "age_unit": "", "note": ""}
+    if ages and len(units) == 1:
+        summary.update(age_min=min(a for a, _ in ages), age_max=max(a for a, _ in ages), age_unit=next(iter(units)))
+    elif ages:
+        summary["note"] = f"{group['label']}: the ages are in different units ({', '.join(sorted(units))}), so the group gets no age range."
+    if len(hands) > 1:
+        summary["note"] = (summary["note"] + " " if summary["note"] else "") + f"{group['label']}: the members differ in handedness, so the group state has none."
+    return summary
+
+
+def build_group_instances(dsv: str, group: dict, terms: Terms) -> list[dict]:
+    """The group state (when there is something to put in it) and the group, like the wizard writes them."""
+    def tid(kind, name):
+        t = terms.find(kind, name)
+        return t["id"] if t else None
+    label, members, sm = group["label"], group["subjects"], group_summary(group)
+    out, state_ids = [], []
+    has_state = sm["age_category"] or sm["attribute"] or sm["pathology"] or sm["handedness"] or sm["age_min"] is not None
+    if has_state:
+        slabel = label + "_state"
+        node: dict[str, Any] = {"@type": [TYPES + "SubjectGroupState"], "lookupLabel": slabel, "internalIdentifier": slabel}
+        if sm["age_category"]:
+            node["ageCategory"] = [_link(tid("age_category", n)) for n in sm["age_category"]]
+        if sm["attribute"]:
+            node["attribute"] = [_link(tid("attribute", n)) for n in sm["attribute"]]
+        if sm["pathology"]:
+            node["pathology"] = [_link(tid("pathology", n) or tid("disease_model", n)) for n in sm["pathology"]]
+        if sm["handedness"]:
+            node["handedness"] = _link(tid("handedness", sm["handedness"]))
+        if sm["age_min"] is not None:
+            unit = _link(tid("age_unit", sm["age_unit"]))
+            node["age"] = {"@type": TYPES + "QuantitativeValueRange", "minValue": _num(str(sm["age_min"])), "minValueUnit": unit,
+                           "maxValue": _num(str(sm["age_max"])), "maxValueUnit": unit}
+        sid = _ns(dsv, "group", label, "state")
+        out.append({"id": sid, "type": "SubjectGroupState", "label": slabel, "payload": node})
+        state_ids.append(sid)
+    gnode: dict[str, Any] = {"@type": [TYPES + "SubjectGroup"], "lookupLabel": label, "internalIdentifier": label,
+                             "quantity": len(members), "numberOfSubjects": len(members)}
+    if state_ids:
+        gnode["studiedState"] = [_link(i) for i in state_ids]
+    species = list(dict.fromkeys(tid("strain", m["strain"]) if m.get("strain") else tid("species", m["species"]) for m in members if m.get("strain") or m.get("species")))
+    if species:
+        gnode["species"] = [_link(i) for i in species]
+    sexes = list(dict.fromkeys(tid("sex", m["sex"]) for m in members if m.get("sex")))
+    if sexes:
+        gnode["biologicalSex"] = [_link(i) for i in sexes]
+    out.append({"id": group_id(dsv, label), "type": "SubjectGroup", "label": label, "payload": gnode})
+    return out
+
+
+def all_instances(dsv: str, new: dict, terms: Terms) -> list[dict]:
+    """Every instance of a plan in writing order: per subject its states and itself, then per group its state and itself."""
+    out = []
+    for s in new["subjects"]:
+        out += build_instances(dsv, s, terms, group_label=s["group"] if new["make_groups"] else "")
+    for g in new["groups"]:
+        out += build_group_instances(dsv, g, terms)
     return out
 
 
@@ -524,37 +612,50 @@ def _num(text: str):
 META_SPACE = "https://core.kg.ebrains.eu/vocab/meta/space"
 
 
-async def existing_specimens(client: httpx.AsyncClient, dsv_id: str, token: str) -> tuple[dict, dict[str, str]]:
-    """-> (the dataset version, {lookupLabel: uuid} of the subjects it studies). Anything not read stops the run."""
+async def existing_specimens(client: httpx.AsyncClient, dsv_id: str, token: str) -> tuple[dict, dict[str, str], dict[str, str]]:
+    """-> (the dataset version, {lookupLabel: uuid} of its subjects, the same for its subject groups). Anything not read stops the run."""
     dsv = await kg_client.get_instance(client, dsv_id, token, stage="IN_PROGRESS")
     if not dsv:
         raise ImportError_("The dataset version was not found in the Knowledge Graph.")
     labels: dict[str, str] = {}
+    groups: dict[str, str] = {}
     for ref in kg_client._as_list(dsv.get(PROPS + "studiedSpecimen")):
         uid = uuid_of(ref)
         inst = await kg_client.get_instance(client, uid, token, stage="IN_PROGRESS")
-        if inst and any(str(t).endswith("/Subject") for t in kg_client._as_list(inst.get("@type"))):
+        types = [str(t) for t in kg_client._as_list((inst or {}).get("@type"))]
+        if any(t.endswith("/Subject") for t in types):
             labels[norm(inst.get(PROPS + "lookupLabel"))] = uid
-    return dsv, labels
+        elif any(t.endswith("/SubjectGroup") for t in types):
+            groups[norm(inst.get(PROPS + "lookupLabel"))] = uid
+    return dsv, labels, groups
 
 
-async def make_plan(client: httpx.AsyncClient, dsv_id: str, token: str, records: list[dict], terms: Terms) -> tuple[dict, list[dict], dict]:
+async def make_plan(client: httpx.AsyncClient, dsv_id: str, token: str, records: list[dict], terms: Terms,
+                    make_groups: bool = True) -> tuple[dict, dict, dict]:
+    """-> (what the curator sees, what would be written: {"subjects", "groups", "make_groups"}, the dataset version)."""
     reviewed = review(records, terms)
-    subjects, problems, problem_rows = consolidate_detailed(reviewed)
-    dsv, existing = await existing_specimens(client, dsv_id, token)
+    subjects, problems, problem_rows = consolidate_detailed(reviewed, make_groups)
+    dsv, existing, existing_groups = await existing_specimens(client, dsv_id, token)
     new, skipped = [], []
     for s in subjects:
         if norm(s["label"]) in existing:
             skipped.append({"label": s["label"], "why": "The dataset version already has a subject with this ID; it is left as it is."})
+        elif make_groups and s["group"] and norm(s["group"]) in existing_groups:
+            skipped.append({"label": s["label"], "why": f'The dataset version already has the group "{s["group"]}". Add subjects to an existing group in the wizard, so that the group state stays right.'})
         else:
             new.append(s)
-    instances = [i for s in new for i in build_instances(dsv_id, s, terms)]
-    digest = hashlib.sha256(json.dumps([dsv_id, [(i["id"], i["payload"]) for i in instances]], sort_keys=True).encode()).hexdigest()[:16]
+    groups = collect_groups(new) if make_groups else []
+    bundle = {"subjects": new, "groups": groups, "make_groups": make_groups}
+    instances = all_instances(dsv_id, bundle, terms)
+    digest = hashlib.sha256(json.dumps([dsv_id, make_groups, [(i["id"], i["payload"]) for i in instances]], sort_keys=True).encode()).hexdigest()[:16]
     blocking = [r["row"] for r in reviewed if r["include"] and any(i["field"] in BLOCKING for i in r["issues"])]
-    return {"records": reviewed, "problems": problems, "skipped": skipped, "ignored_groups": sorted({s["group"] for s in new if s["group"]}),
-            "subjects": [{"label": s["label"], "states": len(s["states"]), "sex": s["sex"], "species": s["species"], "strain": s["strain"]} for s in new],
+    summaries = [{"label": g["label"], "subjects": len(g["subjects"]), **{k: v for k, v in group_summary(g).items() if k != "note"}} for g in groups]
+    return {"records": reviewed, "problems": problems + [n for n in (group_summary(g)["note"] for g in groups) if n], "skipped": skipped,
+            "groups": summaries, "make_groups": make_groups, "without_group": [s["label"] for s in new if make_groups and not s["group"]],
+            "subjects": [{"label": s["label"], "group": s["group"] if make_groups else "", "states": len(s["states"]), "sex": s["sex"], "species": s["species"],
+                          "strain": s["strain"]} for s in new],
             "instances": len(instances), "plan_hash": digest, "space": dsv.get(META_SPACE) or "dataset",
-            "needs_attention": len(blocking), "problem_rows": problem_rows}, new, dsv
+            "needs_attention": len(blocking), "problem_rows": problem_rows}, bundle, dsv
 
 
 async def write_instance(client: httpx.AsyncClient, method: str, uid: str, space: str, payload: dict, token: str) -> None:
@@ -569,23 +670,31 @@ async def write_instance(client: httpx.AsyncClient, method: str, uid: str, space
         raise KGError(f"{method} of {uid} -> HTTP {resp.status_code}: {resp.text[:200]}", 502)
 
 
-async def apply_plan(client: httpx.AsyncClient, dsv_id: str, token: str, new: list[dict], terms: Terms, dsv: dict) -> dict:
+async def apply_plan(client: httpx.AsyncClient, dsv_id: str, token: str, new: dict, terms: Terms, dsv: dict) -> dict:
     space = dsv.get(META_SPACE) or "dataset"
     written: list[str] = []
-    for s in new:
-        for inst in build_instances(dsv_id, s, terms):
-            current = await kg_client.get_instance(client, inst["id"], token, stage="IN_PROGRESS")
-            payload = inst["payload"]
-            if current:                                    # a part of an earlier run: complete it
-                payload = {k: v for k, v in payload.items() if k != "@type"}
-            await write_instance(client, "PATCH" if current else "POST", inst["id"], space, payload, token)
-            back = await kg_client.get_instance(client, inst["id"], token, stage="IN_PROGRESS")
-            if not back or norm(back.get(PROPS + "lookupLabel")) != norm(inst["payload"]["lookupLabel"]):
-                raise KGError(f"{inst['label']} was written but could not be read back from the Knowledge Graph.", 502)
-            if inst["type"] == "Subject":
-                if len(kg_client._as_list(back.get(PROPS + "studiedState"))) != len(inst["payload"]["studiedState"]):
-                    raise KGError(f"The subject {inst['label']} was read back with a different number of states.", 502)
-                written.append(inst["id"])
+    n_subjects = n_groups = 0
+    for inst in all_instances(dsv_id, new, terms):
+        current = await kg_client.get_instance(client, inst["id"], token, stage="IN_PROGRESS")
+        payload = inst["payload"]
+        if current:                                    # a part of an earlier run: complete it
+            payload = {k: v for k, v in payload.items() if k != "@type"}
+        await write_instance(client, "PATCH" if current else "POST", inst["id"], space, payload, token)
+        back = await kg_client.get_instance(client, inst["id"], token, stage="IN_PROGRESS")
+        if not back or norm(back.get(PROPS + "lookupLabel")) != norm(inst["payload"]["lookupLabel"]):
+            raise KGError(f"{inst['label']} was written but could not be read back from the Knowledge Graph.", 502)
+        if inst["type"] == "Subject":
+            if len(kg_client._as_list(back.get(PROPS + "studiedState"))) != len(inst["payload"]["studiedState"]):
+                raise KGError(f"The subject {inst['label']} was read back with a different number of states.", 502)
+            if inst["payload"].get("isPartOf") and uuid_of(back.get(PROPS + "isPartOf")) != uuid_of(inst["payload"]["isPartOf"]):
+                raise KGError(f"The subject {inst['label']} was read back without its group.", 502)
+            written.append(inst["id"])
+            n_subjects += 1
+        elif inst["type"] == "SubjectGroup":
+            if back.get(PROPS + "numberOfSubjects") != inst["payload"]["numberOfSubjects"]:
+                raise KGError(f"The group {inst['label']} was read back with a different number of subjects.", 502)
+            written.append(inst["id"])
+            n_groups += 1
     if written:
         fresh = await kg_client.get_instance(client, dsv_id, token, stage="IN_PROGRESS")
         before = [uuid_of(r) for r in kg_client._as_list((fresh or {}).get(PROPS + "studiedSpecimen"))]
@@ -593,8 +702,8 @@ async def apply_plan(client: httpx.AsyncClient, dsv_id: str, token: str, new: li
         await write_instance(client, "PATCH", dsv_id, space, {"studiedSpecimen": [_link(u) for u in allv]}, token)
         back = await kg_client.get_instance(client, dsv_id, token, stage="IN_PROGRESS")
         if {uuid_of(r) for r in kg_client._as_list((back or {}).get(PROPS + "studiedSpecimen"))} != set(allv):
-            raise KGError("The dataset version does not list the new subjects after the update. Run the import again.", 502)
-    return {"subjects_written": len(written)}
+            raise KGError("The dataset version does not list the new subjects and groups after the update. Run the import again.", 502)
+    return {"subjects_written": n_subjects, "groups_written": n_groups}
 
 
 # ------------------------------------------------------------------ the curator asks the model to correct the table

@@ -75,12 +75,14 @@ class ReviseRequest(BaseModel):
 class AnnotatedRequest(BaseModel):
     job: str
     records: list[dict]
+    make_groups: bool = True
 
 
 class RecordsRequest(BaseModel):
     dataset_version_uuid: str
     records: list[dict]
     plan_hash: Optional[str] = None
+    make_groups: bool = True
 
 
 def _check_uuid(value: str) -> str:
@@ -202,7 +204,7 @@ async def annotated(body: AnnotatedRequest, user=Depends(get_current_user)):
     src = _own_job(body.job, user)
     t = await terms_for(user)
     reviewed = si.review(body.records, t)
-    _, _, problem_rows = si.consolidate_detailed(reviewed)
+    _, _, problem_rows = si.consolidate_detailed(reviewed, body.make_groups)
     data = si.annotated_workbook(src["source_rows"], reviewed, problem_rows)
     return Response(content=data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition": 'attachment; filename="subjects_checked.xlsx"'})
@@ -226,7 +228,7 @@ async def _plan(body: RecordsRequest, user: dict):
     t = await terms_for(user)
     try:
         async with _client() as client:
-            plan, new, dsv = await si.make_plan(client, dsv_id, user["kg_access_token"], body.records, t)
+            plan, new, dsv = await si.make_plan(client, dsv_id, user["kg_access_token"], body.records, t, body.make_groups)
     except KGError as exc:
         raise HTTPException(status_code=exc.status if exc.status in (401, 403, 404) else 502, detail=str(exc))
     except si.ImportError_ as exc:
@@ -246,7 +248,7 @@ async def apply(body: RecordsRequest, user=Depends(get_current_user)):
     dsv_id, t, p, new, dsv = await _plan(body, user)
     if body.plan_hash != p["plan_hash"]:
         raise HTTPException(status_code=409, detail="What would be written has changed since you looked at the plan. Check the plan again.")
-    if not new:
+    if not new["subjects"]:
         raise HTTPException(status_code=422, detail="There is nothing to write: no subject is left after the checks.")
     if p["needs_attention"]:
         raise HTTPException(status_code=422, detail="Some included rows still miss a required value or have a value without a unit. Fix them or take the rows out.")
@@ -258,4 +260,4 @@ async def apply(body: RecordsRequest, user=Depends(get_current_user)):
         raise HTTPException(status_code=exc.status if exc.status in (401, 403) else 502,
                             detail=f"{exc} Nothing is lost: run the import again with the same table and it continues where it stopped.")
     log.info("subjects import into %s by %s: %s", dsv_id, _who(user), result)
-    return {**result, "subjects": [s["label"] for s in new]}
+    return {**result, "subjects": [s["label"] for s in new["subjects"]], "groups": [g["label"] for g in new["groups"]]}
