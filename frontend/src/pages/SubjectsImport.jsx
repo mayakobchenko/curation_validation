@@ -49,7 +49,11 @@ export default function SubjectsImport() {
         const st = await api.importStatus(id)
         if (st.status === 'running') { setProgress(st.progress); timer.current = setTimeout(poll, 1500); return }
         setBusy('')
-        if (st.status === 'error') { fail(new Error(st.error)); return }
+        if (st.status === 'error') {
+          const hint = st.error_kind === 'quota' ? ' Nothing was lost: the rows read so far are not kept, so choose another model above or try again later.'
+            : st.error_kind === 'truncated' ? ' Try again with fewer rows.' : ''
+          fail(new Error(st.error + hint)); return
+        }
         onDone(st)
       } catch (e) { setBusy(''); fail(e) }
     }
@@ -94,12 +98,13 @@ export default function SubjectsImport() {
     setRecords((rs) => rs.map((r) => {
       if (!r.include) return r
       const empty = multi ? !(r[fillField] || []).length : !r[fillField]
-      return empty ? { ...r, [fillField]: fillValue, changed: [...new Set([...(r.changed || []), fillField])] } : r
+      return empty ? settle({ ...r, [fillField]: fillValue, changed: [...new Set([...(r.changed || []), fillField])] }, [fillField]) : r
     }))
   }
 
   const changeGroups = (v) => { setPlan(null); setMakeGroups(v) }
-  const edit = (row, patch) => { setPlan(null); setRecords((rs) => rs.map((r) => (r.row === row ? { ...r, ...patch } : r))) }
+  const settle = (r, fields) => ({ ...r, issues: (r.issues || []).filter((i) => !fields.includes(i.field)), inferred: (r.inferred || []).filter((x) => !fields.includes(x)) })
+  const edit = (row, patch) => { setPlan(null); setRecords((rs) => rs.map((r) => (r.row === row ? settle({ ...r, ...patch }, Object.keys(patch).filter((k) => k !== 'changed')) : r))) }
 
   const check = async () => {
     setError(null); setBusy('planning')
@@ -120,23 +125,23 @@ export default function SubjectsImport() {
   // red: wrong or missing (the reason is in the last column) | yellow: the model concluded it, it is not in the file | blue: changed on request
   const mark = (r, field) => {
     if ((r.issues || []).some((i) => i.field === field)) return ['error', '#fff1f0']
-    if ((r.inferred || []).includes(field)) return ['warning', '#fffbe6']
     if ((r.changed || []).includes(field)) return [undefined, '#e6f4ff']
+    if ((r.inferred || []).includes(field)) return ['warning', '#fffbe6']
     return [undefined, 'transparent']
   }
   const cell = (r, field, node) => <div style={{ background: mark(r, field)[1], padding: 2, borderRadius: 6 }}>{node}</div>
   const sel = (field, kind, multiple) => (_, r) => cell(r, field, (
-    <Select size="small" status={mark(r, field)[0]} mode={multiple ? 'multiple' : undefined} allowClear showSearch style={{ minWidth: multiple ? 150 : 120 }} value={multiple ? r[field] : (r[field] || undefined)}
+    <Select size="small" status={mark(r, field)[0]} mode={multiple ? 'multiple' : undefined} allowClear showSearch style={{ width: '100%', minWidth: 90 }} value={multiple ? r[field] : (r[field] || undefined)}
       onChange={(v) => edit(r.row, { [field]: multiple ? v : (v || ''), changed: (r.changed || []).filter((x) => x !== field) })} options={(terms[kind] || []).map((n) => ({ value: n, label: n }))} />
   ))
   const txt = (field, width = 90) => (_, r) => cell(r, field, (
-    <Input size="small" status={mark(r, field)[0]} style={{ width }} value={r[field] || ''} onChange={(e) => edit(r.row, { [field]: e.target.value })} />))
+    <Input size="small" status={mark(r, field)[0]} style={{ width: '100%', minWidth: width }} value={r[field] || ''} onChange={(e) => edit(r.row, { [field]: e.target.value })} />))
 
   const columns = [
     { title: 'Use', width: 50, fixed: 'left', render: (_, r) => <Checkbox checked={r.include} onChange={(e) => edit(r.row, { include: e.target.checked })} /> },
     { title: 'Row', dataIndex: 'row', width: 50, fixed: 'left' },
     { title: 'Subject ID *', width: 120, fixed: 'left', render: txt('subject_id', 108) },
-    { title: 'Time point', width: 80, render: (_, r) => cell(r, 'timepoint', <InputNumber size="small" status={mark(r, 'timepoint')[0]} min={1} style={{ width: 62 }} value={r.timepoint} onChange={(v) => edit(r.row, { timepoint: v })} />) },
+    { title: 'Time point', width: 80, render: (_, r) => cell(r, 'timepoint', <InputNumber size="small" status={mark(r, 'timepoint')[0]} min={1} style={{ width: '100%' }} value={r.timepoint} onChange={(v) => edit(r.row, { timepoint: v })} />) },
     { title: 'Sex', width: 110, render: sel('sex', 'sex') },
     { title: 'Species *', width: 140, render: sel('species', 'species') },
     { title: 'Strain', width: 130, render: sel('strain', 'strain') },
@@ -146,8 +151,8 @@ export default function SubjectsImport() {
     { title: 'Age category *', width: 130, render: sel('age_category', 'age_category') },
     { title: 'Weight', width: 80, render: txt('weight', 66) },
     { title: 'Weight unit', width: 110, render: sel('weight_unit', 'weight_unit') },
-    { title: 'Pathology', width: 170, render: sel('pathology', 'pathology', true) },
-    { title: 'Attribute *', width: 160, render: sel('attribute', 'attribute', true) },
+    { title: 'Pathology', width: 200, render: sel('pathology', 'pathology', true) },
+    { title: 'Attribute *', width: 200, render: sel('attribute', 'attribute', true) },
     { title: 'Since previous', width: 90, render: txt('since', 66) },
     { title: 'Unit', width: 100, render: sel('since_unit', 'age_unit') },
     { title: 'Remarks', width: 170, render: txt('remarks', 158) },
@@ -232,7 +237,7 @@ export default function SubjectsImport() {
           </div>
           {(read?.problems || []).map((p, i) => <Alert key={i} type="warning" showIcon style={{ marginBottom: 8 }} message={p} />)}
           {(read?.skipped || []).length > 0 && <p style={{ fontSize: 12, color: '#666' }}>Rows not used: {read.skipped.map((s) => `${s.row} (${s.why || 'not a subject row'})`).join(', ')}</p>}
-          <Table size="small" rowKey="row" dataSource={records} columns={columns} pagination={{ pageSize: 25 }} scroll={{ x: 2400 }} />
+          <Table size="small" rowKey="row" dataSource={records} columns={columns} pagination={{ pageSize: 25 }} scroll={{ x: 2600 }} tableLayout="fixed" />
           <div style={{ marginTop: 12 }}>
             <Checkbox checked={makeGroups} onChange={(e) => changeGroups(e.target.checked)} style={{ marginRight: 12 }}>Create a group for each name in the group column</Checkbox>
             <Button type="primary" loading={busy === 'planning'} disabled={!!busy || !dsvOk} onClick={check}>Check the table and show what will be written</Button>
