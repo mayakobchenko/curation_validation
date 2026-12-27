@@ -12,6 +12,7 @@ from typing import Optional
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import Response
 from pydantic import BaseModel
 
 from .. import llm, subjects_import as si
@@ -61,6 +62,19 @@ class ExtractRequest(BaseModel):
     content_base64: str
     sheet: Optional[str] = None
     model: Optional[str] = None
+    wishes: Optional[str] = None
+
+
+class ReviseRequest(BaseModel):
+    job: str
+    records: list[dict]
+    request: str
+    model: Optional[str] = None
+
+
+class AnnotatedRequest(BaseModel):
+    job: str
+    records: list[dict]
 
 
 class RecordsRequest(BaseModel):
@@ -82,14 +96,14 @@ async def terms(user=Depends(get_current_user)):
     return {kind: [x["name"] for x in items] for kind, items in t.lists.items() if kind not in ("unit",)}
 
 
-async def _job(job_id: str, rows: list[list[str]], user: dict, model: Optional[str]) -> None:
+async def _job(job_id: str, rows: list[list[str]], user: dict, model: Optional[str], wishes: Optional[str] = None) -> None:
     job = _JOBS[job_id]
     try:
         t = await terms_for(user)
 
         def progress(done, total):
             job["progress"] = {"done": done, "total": total}
-        result = await si.extract(rows, t, model=model, progress=progress, transport=LLM_TRANSPORT)
+        result = await si.extract(rows, t, model=model, progress=progress, transport=LLM_TRANSPORT, wishes=wishes)
         result["records"] = si.review(result["records"], t)
         job.update(status="done", result=result)
     except (llm.LLMError, si.ImportError_) as exc:
@@ -127,11 +141,71 @@ async def start_extract(body: ExtractRequest, user=Depends(get_current_user)):
     job_id = str(uuid.uuid4())
     _JOBS[job_id] = {"status": "running", "owner": _who(user), "progress": {"done": 0, "total": -(-len(chosen["rows"]) // si.CHUNK_ROWS)},
                      "sheet": chosen["name"], "sheets": [s["name"] for s in sheets], "rows": len(chosen["rows"]),
-                     "filename": body.filename, "started_at": datetime.now(timezone.utc).isoformat()}
-    task = asyncio.create_task(_job(job_id, chosen["rows"], user, body.model))
+                     "filename": body.filename, "started_at": datetime.now(timezone.utc).isoformat(), "source_rows": chosen["rows"]}
+    task = asyncio.create_task(_job(job_id, chosen["rows"], user, body.model, body.wishes))
     _TASKS.add(task)
     task.add_done_callback(_TASKS.discard)
     return {"job": job_id, **_view(job_id)}
+
+
+async def _revise_job(job_id: str, rows, records, request, user, model) -> None:
+    job = _JOBS[job_id]
+    try:
+        t = await terms_for(user)
+
+        def progress(done, total):
+            job["progress"] = {"done": done, "total": total}
+        result = await si.revise(rows, records, request, t, model=model, progress=progress, transport=LLM_TRANSPORT)
+        result["records"] = si.review(result["records"], t)
+        job.update(status="done", result=result)
+    except (llm.LLMError, si.ImportError_) as exc:
+        job.update(status="error", error=str(exc), error_kind=getattr(exc, "kind", ""))
+    except HTTPException as exc:
+        job.update(status="error", error=str(exc.detail))
+    except Exception as exc:  # noqa: BLE001
+        log.exception("subjects import revision failed")
+        job.update(status="error", error=f"The correction failed unexpectedly ({type(exc).__name__}: {exc}).")
+    finally:
+        job["finished_at"] = datetime.now(timezone.utc).isoformat()
+
+
+def _own_job(job_id: str, user: dict) -> dict:
+    j = _JOBS.get(job_id)
+    if not j or j["owner"] != _who(user):
+        raise HTTPException(status_code=404, detail="This reading is not known (the server may have restarted). Upload the file again.")
+    return j
+
+
+@router.post("/revise")
+async def start_revise(body: ReviseRequest, user=Depends(get_current_user)):
+    """The curator tells the model what to change in the table; the answer is checked by the same code as the first reading."""
+    src = _own_job(body.job, user)
+    if not (body.request or "").strip():
+        raise HTTPException(status_code=422, detail="Write what the model should change.")
+    try:
+        llm.resolve(body.model)
+    except llm.LLMError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    job_id = str(uuid.uuid4())
+    _JOBS[job_id] = {"status": "running", "owner": _who(user), "progress": {"done": 0, "total": -(-len(body.records) // si.CHUNK_ROWS)},
+                     "sheet": src["sheet"], "sheets": src["sheets"], "rows": src["rows"], "filename": src["filename"],
+                     "started_at": datetime.now(timezone.utc).isoformat(), "source_rows": src["source_rows"]}
+    task = asyncio.create_task(_revise_job(job_id, src["source_rows"], body.records, body.request, user, body.model))
+    _TASKS.add(task)
+    task.add_done_callback(_TASKS.discard)
+    return {"job": job_id, **_view(job_id)}
+
+
+@router.post("/annotated")
+async def annotated(body: AnnotatedRequest, user=Depends(get_current_user)):
+    """The curator's own file with the rows marked red, yellow or green and the reasons in a last column."""
+    src = _own_job(body.job, user)
+    t = await terms_for(user)
+    reviewed = si.review(body.records, t)
+    _, _, problem_rows = si.consolidate_detailed(reviewed)
+    data = si.annotated_workbook(src["source_rows"], reviewed, problem_rows)
+    return Response(content=data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": 'attachment; filename="subjects_checked.xlsx"'})
 
 
 def _view(job_id: str) -> dict:
@@ -175,7 +249,7 @@ async def apply(body: RecordsRequest, user=Depends(get_current_user)):
     if not new:
         raise HTTPException(status_code=422, detail="There is nothing to write: no subject is left after the checks.")
     if p["needs_attention"]:
-        raise HTTPException(status_code=422, detail="Some included rows have a value without a unit. Choose the unit or take the row out.")
+        raise HTTPException(status_code=422, detail="Some included rows still miss a required value or have a value without a unit. Fix them or take the rows out.")
     try:
         async with _client() as client:
             result = await si.apply_plan(client, dsv_id, user["kg_access_token"], new, t, dsv)

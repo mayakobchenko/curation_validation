@@ -24,6 +24,12 @@ export default function SubjectsImport() {
   const [records, setRecords] = useState(null)
   const [read, setRead] = useState(null)          // what the reading said: skipped rows, problems, model, sheet
   const [plan, setPlan] = useState(null)
+  const [wishes, setWishes] = useState('')
+  const [request, setRequest] = useState('')
+  const [jobId, setJobId] = useState(null)
+  const [reply, setReply] = useState('')
+  const [fillField, setFillField] = useState(undefined)
+  const [fillValue, setFillValue] = useState(undefined)
   const [done, setDone] = useState(null)
   const timer = useRef(null)
 
@@ -35,23 +41,60 @@ export default function SubjectsImport() {
   const dsvOk = UUID.test(dsv.trim())
   const fail = (e) => setError({ text: e.message, at: new Date().toLocaleTimeString() })
 
+  // follow a reading or a correction until it is finished; onDone gets the result
+  const follow = (id, onDone) => {
+    const poll = async () => {
+      try {
+        const st = await api.importStatus(id)
+        if (st.status === 'running') { setProgress(st.progress); timer.current = setTimeout(poll, 1500); return }
+        setBusy('')
+        if (st.status === 'error') { fail(new Error(st.error)); return }
+        onDone(st)
+      } catch (e) { setBusy(''); fail(e) }
+    }
+    poll()
+  }
+
   const start = async () => {
-    setError(null); setRecords(null); setPlan(null); setDone(null); setRead(null); setBusy('reading'); setProgress({ done: 0, total: 1 })
+    setError(null); setRecords(null); setPlan(null); setDone(null); setRead(null); setReply(''); setBusy('reading'); setProgress({ done: 0, total: 1 })
     try {
-      const [t, job] = await Promise.all([api.importTerms(), toBase64(file).then((content_base64) => api.importExtract({ filename: file.name, content_base64, model: model || null }))])
-      setTerms(t)
-      const poll = async (id) => {
-        try {
-          const st = await api.importStatus(id)
-          if (st.status === 'running') { setProgress(st.progress); timer.current = setTimeout(() => poll(id), 1500); return }
-          setBusy('')
-          if (st.status === 'error') { fail(new Error(st.error)); return }
-          setRead({ ...st.result, sheet: st.sheet, sheets: st.sheets })
-          setRecords(st.result.records)
-        } catch (e) { setBusy(''); fail(e) }
-      }
-      poll(job.job)
+      const [t, job] = await Promise.all([api.importTerms(), toBase64(file).then((content_base64) => api.importExtract({ filename: file.name, content_base64, model: model || null, wishes: wishes || null }))])
+      setTerms(t); setJobId(job.job)
+      follow(job.job, (st) => { setRead({ ...st.result, sheet: st.sheet, sheets: st.sheets }); setRecords(st.result.records) })
     } catch (e) { setBusy(''); fail(e) }
+  }
+
+  const askModel = async () => {
+    setError(null); setPlan(null); setReply(''); setBusy('revising'); setProgress({ done: 0, total: 1 })
+    try {
+      const job = await api.importRevise({ job: jobId, records, request, model: model || null })
+      setJobId(job.job)
+      follow(job.job, (st) => {
+        setRecords(st.result.records); setReply(st.result.reply || '')
+        if (st.result.problems?.length) setRead((r) => ({ ...r, problems: [...(r?.problems || []), ...st.result.problems] }))
+        message.success(`${st.result.changed_rows} rows changed by the model (blue). Check them.`)
+      })
+    } catch (e) { setBusy(''); fail(e) }
+  }
+
+  const download = async () => {
+    try {
+      const blob = await api.importAnnotated({ job: jobId, records })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a'); a.href = url; a.download = `${(file?.name || 'subjects').replace(/\.[^.]+$/, '')}_checked.xlsx`
+      document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000)
+    } catch (e) { fail(e) }
+  }
+
+  const FILL_KINDS = { species: ['species', false], sex: ['sex', false], handedness: ['handedness', false], age_category: ['age_category', false], attribute: ['attribute', true], pathology: ['pathology', true] }
+  const fillEmpty = () => {
+    const multi = FILL_KINDS[fillField][1]
+    setPlan(null)
+    setRecords((rs) => rs.map((r) => {
+      if (!r.include) return r
+      const empty = multi ? !(r[fillField] || []).length : !r[fillField]
+      return empty ? { ...r, [fillField]: fillValue, changed: [...new Set([...(r.changed || []), fillField])] } : r
+    }))
   }
 
   const edit = (row, patch) => { setPlan(null); setRecords((rs) => rs.map((r) => (r.row === row ? { ...r, ...patch } : r))) }
@@ -72,42 +115,53 @@ export default function SubjectsImport() {
     } catch (e) { fail(e) } finally { setBusy('') }
   }
 
-  const sel = (field, kind, multiple) => (_, r) => (
-    <Select size="small" mode={multiple ? 'multiple' : undefined} allowClear showSearch style={{ minWidth: multiple ? 150 : 120 }} value={multiple ? r[field] : (r[field] || undefined)}
-      onChange={(v) => edit(r.row, { [field]: multiple ? v : (v || '') })} options={(terms[kind] || []).map((n) => ({ value: n, label: n }))} />
-  )
-  const txt = (field, width = 90) => (_, r) => <Input size="small" style={{ width }} value={r[field] || ''} onChange={(e) => edit(r.row, { [field]: e.target.value })} />
+  // red: wrong or missing (the reason is in the last column) | yellow: the model concluded it, it is not in the file | blue: changed on request
+  const mark = (r, field) => {
+    if ((r.issues || []).some((i) => i.field === field)) return ['error', '#fff1f0']
+    if ((r.inferred || []).includes(field)) return ['warning', '#fffbe6']
+    if ((r.changed || []).includes(field)) return [undefined, '#e6f4ff']
+    return [undefined, 'transparent']
+  }
+  const cell = (r, field, node) => <div style={{ background: mark(r, field)[1], padding: 2, borderRadius: 6 }}>{node}</div>
+  const sel = (field, kind, multiple) => (_, r) => cell(r, field, (
+    <Select size="small" status={mark(r, field)[0]} mode={multiple ? 'multiple' : undefined} allowClear showSearch style={{ minWidth: multiple ? 150 : 120 }} value={multiple ? r[field] : (r[field] || undefined)}
+      onChange={(v) => edit(r.row, { [field]: multiple ? v : (v || ''), changed: (r.changed || []).filter((x) => x !== field) })} options={(terms[kind] || []).map((n) => ({ value: n, label: n }))} />
+  ))
+  const txt = (field, width = 90) => (_, r) => cell(r, field, (
+    <Input size="small" status={mark(r, field)[0]} style={{ width }} value={r[field] || ''} onChange={(e) => edit(r.row, { [field]: e.target.value })} />))
 
   const columns = [
     { title: 'Use', width: 50, fixed: 'left', render: (_, r) => <Checkbox checked={r.include} onChange={(e) => edit(r.row, { include: e.target.checked })} /> },
     { title: 'Row', dataIndex: 'row', width: 50, fixed: 'left' },
-    { title: 'Subject ID', width: 120, fixed: 'left', render: txt('subject_id', 108) },
-    { title: 'Time point', width: 80, render: (_, r) => <InputNumber size="small" min={1} style={{ width: 62 }} value={r.timepoint} onChange={(v) => edit(r.row, { timepoint: v })} /> },
+    { title: 'Subject ID *', width: 120, fixed: 'left', render: txt('subject_id', 108) },
+    { title: 'Time point', width: 80, render: (_, r) => cell(r, 'timepoint', <InputNumber size="small" status={mark(r, 'timepoint')[0]} min={1} style={{ width: 62 }} value={r.timepoint} onChange={(v) => edit(r.row, { timepoint: v })} />) },
     { title: 'Sex', width: 110, render: sel('sex', 'sex') },
-    { title: 'Species', width: 140, render: sel('species', 'species') },
+    { title: 'Species *', width: 140, render: sel('species', 'species') },
     { title: 'Strain', width: 130, render: sel('strain', 'strain') },
     { title: 'Handedness', width: 140, render: sel('handedness', 'handedness') },
     { title: 'Age', width: 80, render: txt('age', 66) },
     { title: 'Age unit', width: 100, render: sel('age_unit', 'age_unit') },
-    { title: 'Age category', width: 120, render: sel('age_category', 'age_category') },
+    { title: 'Age category *', width: 130, render: sel('age_category', 'age_category') },
     { title: 'Weight', width: 80, render: txt('weight', 66) },
     { title: 'Weight unit', width: 110, render: sel('weight_unit', 'weight_unit') },
     { title: 'Pathology', width: 170, render: sel('pathology', 'pathology', true) },
-    { title: 'Attribute', width: 160, render: sel('attribute', 'attribute', true) },
+    { title: 'Attribute *', width: 160, render: sel('attribute', 'attribute', true) },
     { title: 'Since previous', width: 90, render: txt('since', 66) },
     { title: 'Unit', width: 100, render: sel('since_unit', 'age_unit') },
     { title: 'Remarks', width: 170, render: txt('remarks', 158) },
     { title: 'Group (not written)', width: 110, render: txt('group', 98) },
-    { title: 'To check', width: 320, render: (_, r) => (
+    { title: 'To check', width: 360, render: (_, r) => (
       <div style={{ fontSize: 12 }}>
         {(r.issues || []).map((i, k) => <div key={`i${k}`} style={{ color: '#b4322b' }}>{i.message}</div>)}
         {(r.flags || []).map((f, k) => <div key={`f${k}`} style={{ color: '#8a6d00' }}>{f}</div>)}
-        {r.note && <div style={{ color: '#666' }}>Model: {r.note}</div>}
+        {(r.inferred || []).length > 0 && <div style={{ color: '#8a6d00' }}>Concluded by the model, not written in the file: {r.inferred.join(', ')}.</div>}
+        {r.note && <div style={{ color: '#666' }}>Model's remark: {r.note}</div>}
       </div>) },
   ]
 
   const models = (llmInfo?.models || []).filter((m) => m.available)
   const issues = (records || []).filter((r) => r.include && (r.issues || []).length).length
+  const notes = (records || []).filter((r) => r.include && !(r.issues || []).length && ((r.inferred || []).length || (r.flags || []).length)).length
 
   return (
     <>
@@ -132,6 +186,10 @@ export default function SubjectsImport() {
               <Select style={{ width: '100%' }} value={model} onChange={setModel} options={models.map((m) => ({ value: m.id, label: `${m.label} (${m.data_class} data)` }))} />
             </label>
           )}
+          <label>Wishes for the model (optional)
+            <Input.TextArea rows={3} maxLength={2000} value={wishes} onChange={(e) => setWishes(e.target.value)}
+              placeholder={'For example: ">=65" means the age category "late adult" and "<65" means "adult". "pat" is a person with stroke. All subjects are Homo sapiens.'} />
+          </label>
           <Alert type="info" showIcon message="The rows of the file are sent to the selected UiO language model. Use only files whose subject data are not personal or confidential (green data)." />
           {llmInfo && !llmInfo.available && <Alert type="warning" showIcon message="No language model is configured for this deployment." />}
           <div>
@@ -146,16 +204,36 @@ export default function SubjectsImport() {
       {records && (
         <div className="card" style={{ marginBottom: 16 }}>
           <h2 style={{ marginTop: 0 }}>1. Check the table</h2>
-          <p>
-            {records.length} rows were read{read?.sheets?.length > 1 ? ` from the sheet "${read.sheet}"` : ''} with {read?.model || 'the model'}.
-            Values that are not in the Knowledge Graph lists were emptied (red). Yellow notes come from the reading and stay for your information. Take a row out with "Use".
-            {issues > 0 && <> <Tag color="red">{issues} {issues === 1 ? "row" : "rows"} with something to fix</Tag></>}
-          </p>
+          <p>{records.length} rows were read{read?.sheets?.length > 1 ? ` from the sheet "${read.sheet}"` : ''} with {read?.model || 'the model'}. Fields marked * are required (the wizard needs them too).</p>
+          <Alert type="info" showIcon style={{ marginBottom: 12 }} message="How to read the table" description={
+            <div>
+              <div><span style={{ background: '#fff1f0', border: '1px solid #ff7875', padding: '0 6px', borderRadius: 4 }}>red</span> The value is missing or wrong. The reason is in the last column, "To check". Fix it in the table, or take the row out with "Use". Red rows block the writing. (Also red: a value from your file that is not in the Knowledge Graph list; it was removed.)</div>
+              <div style={{ marginTop: 4 }}><span style={{ background: '#fffbe6', border: '1px solid #ffd666', padding: '0 6px', borderRadius: 4 }}>yellow</span> The model concluded this value, it is not written in your file (for example the species). It is only a suggestion: check that it is right.</div>
+              <div style={{ marginTop: 4 }}><span style={{ background: '#e6f4ff', border: '1px solid #91caff', padding: '0 6px', borderRadius: 4 }}>blue</span> Changed after you asked the model (or filled in below).</div>
+              <div style={{ marginTop: 4 }}>{issues > 0 ? <Tag color="red">{issues} {issues === 1 ? 'row' : 'rows'} to fix</Tag> : <Tag color="green">no red rows</Tag>} {notes > 0 && <Tag color="gold">{notes} {notes === 1 ? 'row' : 'rows'} with yellow suggestions</Tag>}</div>
+            </div>} />
+          <div style={{ display: 'grid', gap: 8, marginBottom: 12, maxWidth: 820 }}>
+            <label>Ask the model to correct the table
+              <Input.TextArea rows={2} maxLength={2000} value={request} onChange={(e) => setRequest(e.target.value)}
+                placeholder={'For example: "Set the age category late adult for everybody with >=65 and adult for <65."'} />
+            </label>
+            <div><Button icon={<RobotOutlined />} loading={busy === 'revising'} disabled={!request.trim() || !!busy} onClick={askModel}>Let the model correct the table</Button></div>
+            {busy === 'revising' && progress && <Progress percent={Math.round((progress.done / Math.max(progress.total, 1)) * 100)} />}
+            {reply && <Alert type="success" showIcon message={`The model: ${reply}`} />}
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <span>Fill all empty cells of the included rows:</span>
+              <Select size="small" style={{ width: 150 }} placeholder="field" value={fillField} onChange={(v) => { setFillField(v); setFillValue(undefined) }} options={Object.keys(FILL_KINDS).map((k) => ({ value: k, label: k.replace('_', ' ') }))} />
+              {fillField && <Select size="small" showSearch style={{ minWidth: 200 }} mode={FILL_KINDS[fillField][1] ? 'multiple' : undefined} placeholder="value" value={fillValue}
+                onChange={setFillValue} options={(terms[FILL_KINDS[fillField][0]] || []).map((n) => ({ value: n, label: n }))} />}
+              <Button size="small" disabled={!fillField || !(FILL_KINDS[fillField]?.[1] ? (fillValue || []).length : fillValue)} onClick={fillEmpty}>Fill</Button>
+            </div>
+          </div>
           {(read?.problems || []).map((p, i) => <Alert key={i} type="warning" showIcon style={{ marginBottom: 8 }} message={p} />)}
           {(read?.skipped || []).length > 0 && <p style={{ fontSize: 12, color: '#666' }}>Rows not used: {read.skipped.map((s) => `${s.row} (${s.why || 'not a subject row'})`).join(', ')}</p>}
           <Table size="small" rowKey="row" dataSource={records} columns={columns} pagination={{ pageSize: 25 }} scroll={{ x: 2400 }} />
           <div style={{ marginTop: 12 }}>
             <Button type="primary" loading={busy === 'planning'} disabled={!!busy || !dsvOk} onClick={check}>Check the table and show what will be written</Button>
+            <Button style={{ marginLeft: 8 }} disabled={!!busy} onClick={download}>Download my file with the problems marked</Button>
           </div>
         </div>
       )}
@@ -167,7 +245,7 @@ export default function SubjectsImport() {
           {plan.skipped.map((s) => <Alert key={s.label} type="info" showIcon style={{ marginBottom: 6 }} message={`${s.label}: ${s.why}`} />)}
           {plan.problems.map((p, i) => <Alert key={i} type="warning" showIcon style={{ marginBottom: 6 }} message={p} />)}
           {plan.ignored_groups.length > 0 && <Alert type="info" showIcon style={{ marginBottom: 6 }} message={`The groups (${plan.ignored_groups.join(', ')}) are not created; the subjects are written without a group.`} />}
-          {plan.needs_attention > 0 && <Alert type="error" showIcon style={{ marginBottom: 6 }} message="Some rows have a value without a unit. Choose the unit or take the row out, then check again." />}
+          {plan.needs_attention > 0 && <Alert type="error" showIcon style={{ marginBottom: 6 }} message={`${plan.needs_attention} included ${plan.needs_attention === 1 ? "row misses" : "rows miss"} a required value or a unit (red in the table). Fix ${plan.needs_attention === 1 ? "it" : "them"} or take the rows out, then check again.`} />}
           <Table size="small" rowKey="label" dataSource={plan.subjects} pagination={{ pageSize: 10 }}
             columns={[{ title: 'Subject', dataIndex: 'label' }, { title: 'States', dataIndex: 'states' }, { title: 'Sex', dataIndex: 'sex' }, { title: 'Species', dataIndex: 'species' }, { title: 'Strain', dataIndex: 'strain' }]} />
           <div style={{ marginTop: 12 }}>
