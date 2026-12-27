@@ -173,10 +173,10 @@ export default function SubjectsImport() {
   return (
     <>
       <div className="page-head">
-        <div>
+        <div style={{ width: '100%' }}>
           <div className="eyebrow">Curation</div>
           <h1 className="page-title">Import subjects from a spreadsheet</h1>
-          <p>For Excel or CSV files that are not perfectly filled in. A language model reads the rows and proposes clean values, the program checks each value against the Knowledge Graph lists, you correct the table, and then the subjects are added to the dataset version.</p>
+          <p style={{ maxWidth: 'none', textAlign: 'justify' }}>For Excel or CSV files that are not perfectly filled in. A language model reads the rows and proposes clean values, the program checks each value against the Knowledge Graph lists, you correct the table, and then the subjects are added to the dataset version.</p>
         </div>
       </div>
 
